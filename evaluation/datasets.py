@@ -115,7 +115,7 @@ INSERT INTO ecommerce.customers VALUES
  ON CONFLICT DO NOTHING;
 INSERT INTO ecommerce.products VALUES
  (1,'Keyboard','hardware',80),(2,'Mouse','hardware',25),(3,'Notebook','stationery',8),
- (4,'Keyboard','accessories',60),(5,'Monitor','hardware',220)
+ (4,'Keyboard','accessories',60),(5,'Monitor','hardware',220),(6,'Webcam','hardware',120)
  ON CONFLICT DO NOTHING;
 INSERT INTO ecommerce.orders VALUES
  (101,1,'2024-04-01','completed'),(102,1,'2024-04-03','completed'),
@@ -227,14 +227,14 @@ DATASETS = {
     ),
     "ecommerce": BenchmarkDataset(
         "ecommerce",
-        "1",
+        "2",
         "postgresql",
         ECOMMERCE_SQL,
         (
             _question(
                 "ecommerce",
                 1,
-                "List customers with no orders.",
+                "List the names of customers with no orders.",
                 "SELECT c.name FROM ecommerce.customers c LEFT JOIN ecommerce.orders o ON o.customer_id=c.customer_id WHERE o.order_id IS NULL ORDER BY c.customer_id;",
                 "easy",
                 "Tests LEFT JOIN NULL filtering.",
@@ -242,7 +242,7 @@ DATASETS = {
             _question(
                 "ecommerce",
                 2,
-                "List products that were never ordered.",
+                "List the names of products that were never ordered.",
                 "SELECT p.name FROM ecommerce.products p LEFT JOIN ecommerce.order_items i ON i.product_id=p.product_id WHERE i.product_id IS NULL ORDER BY p.product_id;",
                 "easy",
                 "Tests anti-join semantics.",
@@ -266,16 +266,16 @@ DATASETS = {
             _question(
                 "ecommerce",
                 5,
-                "Show orders whose successful payment differs from item total.",
-                "SELECT o.order_id FROM ecommerce.orders o JOIN ecommerce.order_items i ON i.order_id=o.order_id LEFT JOIN ecommerce.payments p ON p.order_id=o.order_id AND p.status='successful' GROUP BY o.order_id HAVING SUM(i.quantity*i.unit_price) <> COALESCE(SUM(p.amount),0) ORDER BY o.order_id;",
+                "List the IDs of orders whose total successful payments differ from the item total, counting no successful payment as zero.",
+                "SELECT o.order_id FROM ecommerce.orders o WHERE (SELECT SUM(i.quantity*i.unit_price) FROM ecommerce.order_items i WHERE i.order_id=o.order_id) <> (SELECT COALESCE(SUM(p.amount),0) FROM ecommerce.payments p WHERE p.order_id=o.order_id AND p.status='successful') ORDER BY o.order_id;",
                 "hard",
                 "Tests payment/order-total distinction.",
             ),
             _question(
                 "ecommerce",
                 6,
-                "Show unshipped orders in April 2024.",
-                "SELECT order_id FROM ecommerce.orders WHERE order_date BETWEEN '2024-04-01' AND '2024-04-30' AND order_id IN (SELECT order_id FROM ecommerce.shipments WHERE shipped_at IS NULL) ORDER BY order_id;",
+                "List the IDs of orders placed in April 2024 that have not been shipped, excluding cancelled orders.",
+                "SELECT o.order_id FROM ecommerce.orders o WHERE o.order_date BETWEEN '2024-04-01' AND '2024-04-30' AND o.status <> 'cancelled' AND NOT EXISTS (SELECT 1 FROM ecommerce.shipments s WHERE s.order_id=o.order_id AND s.shipped_at IS NOT NULL) ORDER BY o.order_id;",
                 "hard",
                 "Tests dates and NULL shipment state.",
             ),
@@ -410,9 +410,9 @@ DATASET_METADATA = {
         "label": "E-commerce",
         "description": "Orders and products",
         "examples": [
-            "List customers with no orders.",
+            "List the names of customers with no orders.",
             "Show completed order totals.",
-            "Show unshipped orders in April 2024.",
+            "List the names of products that were never ordered.",
         ],
     },
     "organization": {

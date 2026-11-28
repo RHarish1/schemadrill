@@ -1,3 +1,5 @@
+import re
+import sqlite3
 from types import SimpleNamespace
 
 import pytest
@@ -261,3 +263,29 @@ def test_user_tables_are_not_readable_by_the_serving_role(monkeypatch):
     tenant_sql = (Path(__file__).resolve().parent.parent / "scripts" / "tenant.sql").read_text()
     assert "REVOKE ALL ON public.users, public.user_datasets" in tenant_sql
     assert "GRANT" not in tenant_sql
+
+
+def test_ecommerce_gold_queries_return_the_expected_answers():
+    """Run the gold SQL on the fixture data, so a wrong reference query can't go unnoticed."""
+    database = sqlite3.connect(":memory:")
+    database.execute("ATTACH ':memory:' AS ecommerce")
+    for statement in DATASETS["ecommerce"].schema_sql.split(";"):
+        statement = statement.strip()
+        table = re.match(r"CREATE TABLE IF NOT EXISTS (ecommerce\.\w+) \((.*)\)$", statement, re.S)
+        if table:
+            body = re.sub(r"CHECK \([^()]*\)|PRIMARY KEY \([^()]*\)", "", table[2])
+            columns = [part.split()[0] for part in re.split(r",(?![^(]*\))", body) if part.strip()]
+            database.execute(f"CREATE TABLE {table[1]} ({', '.join(columns)})")
+        elif statement.startswith("INSERT"):
+            database.execute(statement.replace("ON CONFLICT DO NOTHING", ""))
+
+    answers = {
+        question["question_id"]: database.execute(question["gold_sql"]).fetchall()
+        for question in dataset_questions("ecommerce")
+    }
+
+    assert answers["ecommerce-001"] == [("Margaret",)]
+    assert answers["ecommerce-002"] == [("Webcam",)]
+    # Order 101 has two items and one matching payment, so it must not be listed.
+    assert answers["ecommerce-005"] == [(102,), (103,), (104,)]
+    assert answers["ecommerce-006"] == [(102,)]

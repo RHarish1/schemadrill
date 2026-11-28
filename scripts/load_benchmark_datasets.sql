@@ -34,7 +34,7 @@ INSERT INTO ecommerce.customers VALUES
  ON CONFLICT DO NOTHING;
 INSERT INTO ecommerce.products VALUES
  (1,'Keyboard','hardware',80),(2,'Mouse','hardware',25),(3,'Notebook','stationery',8),
- (4,'Keyboard','accessories',60),(5,'Monitor','hardware',220)
+ (4,'Keyboard','accessories',60),(5,'Monitor','hardware',220),(6,'Webcam','hardware',120)
  ON CONFLICT DO NOTHING;
 INSERT INTO ecommerce.orders VALUES
  (101,1,'2024-04-01','completed'),(102,1,'2024-04-03','completed'),
