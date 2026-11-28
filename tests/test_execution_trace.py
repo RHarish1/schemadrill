@@ -130,7 +130,7 @@ def test_pipeline_returns_sanitized_execution_trace_and_logs_internal_telemetry(
             "chinook",
             settings=_settings(),
             retrieve=retrieve_with_internal_telemetry,
-            generate_sql=lambda messages: SqlResponse(sql="SELECT name FROM artist"),
+            generate_sql=lambda messages, **_: SqlResponse(sql="SELECT name FROM artist"),
         )
 
     assert result.status == "success"
@@ -205,7 +205,7 @@ def test_execution_trace_records_self_correction_retries_without_leaking_db_deta
         retrieve=lambda q, db, k: [
             DDLBlock(schema_name=db, table_name="artist", ddl_text="CREATE TABLE artist;")
         ],
-        generate_sql=lambda messages: next(generated),
+        generate_sql=lambda messages, **_: next(generated),
     )
 
     assert result.status == "success"
@@ -236,7 +236,7 @@ def test_execution_trace_available_for_validation_failure_and_execution_failure(
         retrieve=lambda q, db, k: [
             DDLBlock(schema_name=db, table_name="artist", ddl_text="CREATE TABLE artist;")
         ],
-        generate_sql=lambda messages: SqlResponse(sql="SELECT name FROM artist"),
+        generate_sql=lambda messages, **_: SqlResponse(sql="SELECT name FROM artist"),
     )
 
     assert result.status == "failed"
@@ -273,7 +273,7 @@ def test_query_endpoint_returns_execution_trace_on_provider_503_failure(monkeypa
         "This model is currently experiencing high demand.",
     )
 
-    def failing_generate(messages):
+    def failing_generate(messages, **_):
         trace = get_current_trace()
         return call_with_provider_retry_sync(
             lambda: (_ for _ in ()).throw(wrapped_503),
@@ -350,7 +350,7 @@ def test_query_endpoint_returns_execution_trace_on_internal_error_without_leakin
             retrieve=lambda q, d, k: [
                 DDLBlock(schema_name=d, table_name="artist", ddl_text="CREATE TABLE artist;")
             ],
-            generate_sql=lambda messages: (_ for _ in ()).throw(
+            generate_sql=lambda messages, **_: (_ for _ in ()).throw(
                 RuntimeError("GEMINI_API_KEY is not configured")
             ),
             trace=trace,
@@ -389,7 +389,7 @@ def test_execution_trace_reports_independent_validation_checks_and_readonly_role
         retrieve=lambda q, db, k: [
             DDLBlock(schema_name=db, table_name="artist", ddl_text="CREATE TABLE artist;")
         ],
-        generate_sql=lambda messages: SqlResponse(
+        generate_sql=lambda messages, **_: SqlResponse(
             sql="WITH d AS (DELETE FROM artist RETURNING *) SELECT * FROM d"
         ),
     )
@@ -411,7 +411,7 @@ def test_execution_trace_reports_independent_validation_checks_and_readonly_role
         retrieve=lambda q, db, k: [
             DDLBlock(schema_name=db, table_name="artist", ddl_text="CREATE TABLE artist;")
         ],
-        generate_sql=lambda messages: SqlResponse(sql="SELECT bad_col FROM artist"),
+        generate_sql=lambda messages, **_: SqlResponse(sql="SELECT bad_col FROM artist"),
     )
     assert dry_run_failed.status == "failed"
     assert dry_run_failed.execution_trace is not None

@@ -118,7 +118,7 @@ def build_pipeline_stages(
     db: str,
     settings: Settings,
     retrieve: Callable[..., list] | None,
-    generate_sql: Callable[[list[dict[str, str]]], object],
+    generate_sql: Callable[..., object],
     pre_execute_check: Callable[[str], None] | None,
     result: dict[str, object],
     allowed_tables: set[str] | None = None,
@@ -229,11 +229,7 @@ def build_pipeline_stages(
         )
         try:
             with telemetry.span("model_call", attempt=state.attempt) if telemetry else _null_span():
-                raw_response = (
-                    generate_sql(messages, api_key=api_key, routing=routing)
-                    if generate_sql is generate
-                    else generate_sql(messages)
-                )
+                raw_response = generate_sql(messages, api_key=api_key, routing=routing)
                 response = SqlResponse.model_validate(raw_response)
         except Exception as error:
             llm_ms = (time.perf_counter() - llm_started) * 1000
@@ -650,7 +646,7 @@ def run_pipeline(
     *,
     settings: Settings | None = None,
     retrieve: Callable[..., list] | None = None,
-    generate_sql: Callable[[list[dict[str, str]]], object] = generate,
+    generate_sql: Callable[..., object] = generate,
     pre_execute_check: Callable[[str], None] | None = None,
     allowed_tables: set[str] | None = None,
     telemetry: PipelineTelemetry | None = None,

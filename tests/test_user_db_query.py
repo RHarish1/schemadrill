@@ -461,7 +461,7 @@ def test_user_db_undefined_table_adds_stale_hint(monkeypatch, caplog):
                     ddl_text="CREATE TABLE public.users (id int);",
                 )
             ],
-            generate_sql=lambda m: SqlResponse(sql="SELECT * FROM public.users"),
+            generate_sql=lambda m, **_: SqlResponse(sql="SELECT * FROM public.users"),
             user_id="user-1",
             connection_summary=conn_summary,
             raw_db_url=raw_url,
@@ -570,7 +570,7 @@ def test_change_script_never_executed_and_ast_overrides_model_label(monkeypatch)
                 ddl_text="CREATE TABLE public.users (id int);",
             )
         ],
-        generate_sql=lambda m: SqlResponse(sql="DELETE FROM public.users", intent="read"),
+        generate_sql=lambda m, **_: SqlResponse(sql="DELETE FROM public.users", intent="read"),
         user_id="user-1",
         connection_summary=conn_summary,
         raw_db_url=raw_url,
@@ -608,7 +608,7 @@ def test_change_script_rejected_on_demo_path(monkeypatch):
                 ddl_text="CREATE TABLE chinook.artist (id int);",
             )
         ],
-        generate_sql=lambda m: SqlResponse(sql="DELETE FROM chinook.artist", intent="change"),
+        generate_sql=lambda m, **_: SqlResponse(sql="DELETE FROM chinook.artist", intent="change"),
     )
     assert res.status == "failed"
     assert "demo datasets" in (res.reason or "").lower()
@@ -717,7 +717,7 @@ def test_user_db_concurrency_cap_and_connection_closed(monkeypatch):
                 ddl_text="CREATE TABLE public.users (id int);",
             )
         ],
-        generate_sql=lambda m: SqlResponse(sql="SELECT id FROM public.users"),
+        generate_sql=lambda m, **_: SqlResponse(sql="SELECT id FROM public.users"),
         user_id="conc-user",
         connection_summary=conn_summary,
         raw_db_url=raw_url,

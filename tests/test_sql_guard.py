@@ -162,7 +162,7 @@ def test_pipeline_hides_unauthorized_table_details(monkeypatch):
                 ddl_text="CREATE TABLE public.customers;",
             )
         ],
-        generate_sql=lambda messages: {"sql": "SELECT * FROM public.salary"},
+        generate_sql=lambda messages, **_: {"sql": "SELECT * FROM public.salary"},
     )
 
     assert result.status == "failed"

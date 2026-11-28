@@ -179,7 +179,7 @@ def test_pipeline_execution_error_logs_detail_without_exposing_db_internals(monk
             retrieve=lambda question, db, top_k: [
                 DDLBlock(schema_name=db, table_name="artist", ddl_text="CREATE TABLE artist;")
             ],
-            generate_sql=lambda messages: SqlResponse(sql="SELECT 1"),
+            generate_sql=lambda messages, **_: SqlResponse(sql="SELECT 1"),
         )
 
     assert result.status == "failed"

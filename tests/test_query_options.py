@@ -126,7 +126,7 @@ def test_query_applies_default_and_custom_tuning_options_to_pipeline(monkeypatch
             question,
             db,
             settings=settings,
-            generate_sql=lambda messages: next(generated),
+            generate_sql=lambda messages, **_: next(generated),
             trace=trace,
         )
 
@@ -191,7 +191,7 @@ def test_query_allows_up_to_three_retries_when_requested(monkeypatch):
             retrieve=lambda q, d, k: [
                 DDLBlock(schema_name=d, table_name="artist", ddl_text="CREATE TABLE artist;")
             ],
-            generate_sql=lambda messages: next(generated),
+            generate_sql=lambda messages, **_: next(generated),
             trace=trace,
         )
 

@@ -47,7 +47,7 @@ def test_parse_error_retries_then_executes(monkeypatch):
         "chinook",
         settings=_settings(),
         retrieve=_retrieve,
-        generate_sql=lambda messages: prompts.append(messages) or next(generated),
+        generate_sql=lambda messages, **_: prompts.append(messages) or next(generated),
     )
 
     assert result.status == "success"
@@ -71,7 +71,7 @@ def test_dry_run_error_retries_with_specific_feedback(monkeypatch):
         "chinook",
         settings=_settings(),
         retrieve=_retrieve,
-        generate_sql=lambda messages: prompts.append(messages) or next(generated),
+        generate_sql=lambda messages, **_: prompts.append(messages) or next(generated),
     )
 
     assert result.status == "success"
@@ -87,7 +87,7 @@ def test_guard_rejection_reason_reaches_model_but_not_user():
         "chinook",
         settings=_settings(),
         retrieve=_retrieve,
-        generate_sql=lambda messages: prompts.append(messages)
+        generate_sql=lambda messages, **_: prompts.append(messages)
         or SqlResponse(sql=f"SELECT * FROM secret_{len(prompts)}"),
     )
 
@@ -109,7 +109,7 @@ def test_retry_budget_returns_failure(monkeypatch):
         "chinook",
         settings=_settings(max_retries=3),
         retrieve=_retrieve,
-        generate_sql=lambda messages: next(generated),
+        generate_sql=lambda messages, **_: next(generated),
     )
 
     assert result.status == "failed"
@@ -125,7 +125,7 @@ def test_disable_self_correction_stops_after_first_failure(monkeypatch):
         "chinook",
         settings=_settings(max_retries=3, disable_self_correction=True),
         retrieve=_retrieve,
-        generate_sql=lambda messages: generate_calls.append(messages) or next(generated),
+        generate_sql=lambda messages, **_: generate_calls.append(messages) or next(generated),
     )
 
     assert result.status == "failed"
@@ -145,7 +145,7 @@ def test_self_correction_enabled_preserves_second_generation(monkeypatch):
         "chinook",
         settings=_settings(max_retries=3, disable_self_correction=False),
         retrieve=_retrieve,
-        generate_sql=lambda messages: generate_calls.append(messages) or next(generated),
+        generate_sql=lambda messages, **_: generate_calls.append(messages) or next(generated),
     )
 
     assert result.status == "success"
@@ -174,7 +174,7 @@ def test_row_cap_gets_one_regeneration_and_checks_before_execute(monkeypatch):
         "chinook",
         settings=_settings(),
         retrieve=_retrieve,
-        generate_sql=lambda messages: next(generated),
+        generate_sql=lambda messages, **_: next(generated),
         pre_execute_check=checks.append,
     )
 
@@ -196,7 +196,7 @@ def test_real_execution_error_does_not_regenerate(monkeypatch):
         "chinook",
         settings=_settings(),
         retrieve=_retrieve,
-        generate_sql=lambda messages: generate_calls.append(messages) or next(generated),
+        generate_sql=lambda messages, **_: generate_calls.append(messages) or next(generated),
     )
 
     assert result.status == "failed"

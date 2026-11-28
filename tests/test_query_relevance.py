@@ -35,7 +35,7 @@ def test_irrelevant_intent_stops_without_execution(monkeypatch):
         "chinook",
         settings=_settings(),
         retrieve=_retrieve,
-        generate_sql=lambda messages: SqlResponse(
+        generate_sql=lambda messages, **_: SqlResponse(
             intent="irrelevant",
             sql="",
             message="Please ask a question about the Chinook music catalogue.",
@@ -53,7 +53,7 @@ def test_irrelevant_intent_stops_without_execution(monkeypatch):
 def test_needs_detail_intent_stops_without_retry(monkeypatch):
     calls = 0
 
-    def gen(messages):
+    def gen(messages, **_):
         nonlocal calls
         calls += 1
         return SqlResponse(
@@ -89,7 +89,7 @@ def test_tableless_string_literal_fallback_is_blocked(monkeypatch):
         "chinook",
         settings=_settings(),
         retrieve=_retrieve,
-        generate_sql=lambda messages: SqlResponse(
+        generate_sql=lambda messages, **_: SqlResponse(
             sql="SELECT 'I am an AI assistant designed to help you.' AS response"
         ),
     )
@@ -103,7 +103,7 @@ def test_tableless_string_literal_fallback_is_blocked(monkeypatch):
 def test_pure_punctuation_short_circuits_before_llm():
     called = False
 
-    def gen(messages):
+    def gen(messages, **_):
         nonlocal called
         called = True
         return SqlResponse(sql="SELECT name FROM artist")
