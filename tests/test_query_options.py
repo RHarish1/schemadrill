@@ -114,7 +114,7 @@ def test_query_applies_default_and_custom_tuning_options_to_pipeline(monkeypatch
 
     monkeypatch.setattr("app.pipeline.get_retrieval_provider", fake_get_retrieval_provider)
 
-    def pipeline_with_mocked_llm(question, db, settings=None, trace=None):
+    def pipeline_with_mocked_llm(question, db, settings=None, trace=None, **_):
         # Fail first attempt, succeed second attempt
         generated = iter(
             [
@@ -175,7 +175,7 @@ def test_query_allows_up_to_three_retries_when_requested(monkeypatch):
     monkeypatch.setattr("app.pipeline.dry_run", lambda connection, sql: None)
     monkeypatch.setattr("app.pipeline.execute", lambda connection, sql, max_rows: _FakeDataFrame())
 
-    def pipeline_with_three_failures_then_success(question, db, settings=None, trace=None):
+    def pipeline_with_three_failures_then_success(question, db, settings=None, trace=None, **_):
         generated = iter(
             [
                 SqlResponse(sql="SELECT FROM"),

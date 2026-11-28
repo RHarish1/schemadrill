@@ -1,5 +1,4 @@
 import asyncio
-import inspect
 import logging
 import time
 import uuid
@@ -204,20 +203,6 @@ def _extract_db_url(request: Request) -> SecretStr | None:
     # unquote percent-encoded postgres URI
     decoded = unquote(raw_db_url)
     return SecretStr(decoded)
-
-
-async def _check_rate_limit(limiter, key: str, limit: int, window_seconds: int):
-    check_fn = getattr(limiter, "check", None)
-    if callable(check_fn):
-        return await check_fn(key, limit, window_seconds)
-    allowed, retry_after = await limiter.allow(key, limit, window_seconds)
-    from app.reliability import RateLimitResult
-
-    return RateLimitResult(
-        allowed=allowed,
-        remaining=limit if allowed else 0,
-        retry_after=retry_after,
-    )
 
 
 def _static_fallback_models(settings) -> list[ModelInfo]:
@@ -443,8 +428,7 @@ async def validate_llm_key(request: Request) -> ValidateKeyResponse | JSONRespon
 
         application = request.app
         try:
-            rate_result = await _check_rate_limit(
-                application.state.rate_limiter,
+            rate_result = await application.state.rate_limiter.check(
                 f"validate:{user.user_id}",
                 settings.key_validate_limit,
                 60,
@@ -585,8 +569,7 @@ async def query(
             blocked = None
             try:
                 for bucket_key, limit, window in free_buckets:
-                    res = await _check_rate_limit(
-                        application.state.rate_limiter,
+                    res = await application.state.rate_limiter.check(
                         bucket_key,
                         limit,
                         window,
@@ -621,8 +604,7 @@ async def query(
             remaining_quota = min(res.remaining for res in bucket_results)
         else:
             try:
-                byok_result = await _check_rate_limit(
-                    application.state.rate_limiter,
+                byok_result = await application.state.rate_limiter.check(
                     f"byok:{user_id}",
                     settings.byok_rate_limit_per_minute,
                     60,
@@ -700,10 +682,7 @@ async def query(
         user_db_sem: asyncio.Semaphore | None = None
         user_db_slot_held = False
         if conn_summary is not None:
-            sem_map = getattr(application.state, "user_db_semaphores", None)
-            if sem_map is None:
-                sem_map = {}
-                application.state.user_db_semaphores = sem_map
+            sem_map = application.state.user_db_semaphores
             user_db_sem = sem_map.get(user_id)
             if user_db_sem is None:
                 user_db_sem = asyncio.Semaphore(settings.max_concurrent_user_db_queries_per_user)
@@ -773,28 +752,21 @@ async def query(
             dataset_kind="user_db" if conn_summary is not None else "demo",
             connection_id=conn_summary.id if conn_summary is not None else None,
         )
-        pipeline_params = inspect.signature(run_pipeline).parameters
-        pipeline_kwargs: dict[str, object] = {"settings": effective_settings}
-        if "trace" in pipeline_params:
-            pipeline_kwargs["trace"] = internal_trace
-        if "api_key" in pipeline_params:
-            pipeline_kwargs["api_key"] = api_key
-        if "routing" in pipeline_params:
-            pipeline_kwargs["routing"] = routing
-        if "tier" in pipeline_params:
-            pipeline_kwargs["tier"] = tier
-        if conn_summary is not None:
-            if "user_id" in pipeline_params:
-                pipeline_kwargs["user_id"] = user_id
-            if "connection_summary" in pipeline_params:
-                pipeline_kwargs["connection_summary"] = conn_summary
-            if "raw_db_url" in pipeline_params:
-                pipeline_kwargs["raw_db_url"] = raw_db_url
-            if "metrics" in pipeline_params:
-                pipeline_kwargs["metrics"] = application.state.metrics
-
         task = asyncio.create_task(
-            asyncio.to_thread(run_pipeline, payload.question, payload.db, **pipeline_kwargs)
+            asyncio.to_thread(
+                run_pipeline,
+                payload.question,
+                payload.db,
+                settings=effective_settings,
+                trace=internal_trace,
+                api_key=api_key,
+                routing=routing,
+                tier=tier,
+                user_id=user_id,
+                connection_summary=conn_summary,
+                raw_db_url=raw_db_url,
+                metrics=application.state.metrics,
+            )
         )
         try:
             result = await asyncio.wait_for(
@@ -983,8 +955,7 @@ async def _rate_limit_connection_mutation(request: Request, user_id: str) -> Non
     settings = get_settings()
     request_id = get_request_id()
     try:
-        rate_result = await _check_rate_limit(
-            request.app.state.rate_limiter,
+        rate_result = await request.app.state.rate_limiter.check(
             f"conn_mutation:{user_id}",
             settings.connection_mutation_limit,
             60,

@@ -181,7 +181,7 @@ def test_endpoints_provision_email_and_display_name_and_expose_me(monkeypatch):
     monkeypatch.setattr("app.main.user_has_dataset", lambda user_id, db, settings=None: True)
     monkeypatch.setattr(
         "app.main.run_pipeline",
-        lambda question, db, settings=None: QueryResult(
+        lambda question, db, settings=None, **_: QueryResult(
             status="success",
             sql="SELECT 1 AS ok LIMIT 1",
             columns=["ok"],

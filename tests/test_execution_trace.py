@@ -296,7 +296,7 @@ def test_query_endpoint_returns_execution_trace_on_provider_503_failure(monkeypa
             ),
         )
 
-    def pipeline_with_503(question, db, settings=None, trace=None):
+    def pipeline_with_503(question, db, settings=None, trace=None, **_):
         return run_pipeline(
             question,
             db,
@@ -342,7 +342,7 @@ def test_query_endpoint_returns_execution_trace_on_internal_error_without_leakin
 ):
     headers = _auth_headers(monkeypatch)
 
-    def pipeline_with_config_error(question, db, settings=None, trace=None):
+    def pipeline_with_config_error(question, db, settings=None, trace=None, **_):
         return run_pipeline(
             question,
             db,
