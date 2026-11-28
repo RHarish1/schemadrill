@@ -111,10 +111,9 @@ export default function SettingsModal({ open, onClose, initialError = null }) {
         </header>
 
         <div className="settings-security-note">
-          Your key is held only in this tab&apos;s memory and <code>sessionStorage</code> (it
-          survives page refresh and isn&apos;t shared with new tabs). It is never stored on the
-          server or logged, and is cleared on <strong>Clear key</strong> or sign-out (browsers may
-          still restore a closed tab&apos;s <code>sessionStorage</code> if you reopen it).
+          Your key is held only in this page&apos;s memory, so you&apos;ll need to paste it again
+          after a reload. It is sent to our server with each request and is never saved there. It is
+          cleared on <strong>Clear key</strong> or sign-out.
         </div>
 
         {activeLast4 ? (

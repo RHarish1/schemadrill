@@ -1,50 +1,62 @@
-# Wiki: Add Your Own LLM API Keys (BYOK)
+# Wiki: Use Your Own Gemini API Key (BYOK)
 
-> Status: this describes the **planned** feature (see [roadmap](../roadmap.md)). Provider
-> consoles and model names change often, so check each provider's current docs.
+> Only **Google Gemini** is supported today. Other providers are planned (see
+> [roadmap](../roadmap.md)). Provider consoles and model names change often.
 
-SchemaDrill is free, so it does not pay for your AI usage. You bring your own API key, and
-requests to the model are billed to **your** provider account.
+Without a key, you use SchemaDrill's free tier, which has low request limits. With your own
+key, you use your own Gemini quota, can choose a model, and can query your own Neon database.
+Requests made with your key count against **your** Google account.
 
-## Supported providers (planned order)
+## Add a key
 
-| Provider | Get a key from | Notes |
-| --- | --- | --- |
-| Google Gemini | Google AI Studio | First supported provider |
-| Anthropic Claude | Anthropic Console | Planned |
-| OpenAI GPT | OpenAI Platform | Planned |
-| Others | OpenRouter, Mistral, Groq, any OpenAI-compatible endpoint | Later |
+1. Create an API key in Google AI Studio (billing may be required for some models).
+2. In SchemaDrill, click the tier badge (for example **Free tier**) to open
+   **LLM API Key Settings**.
+3. Paste the key and click **Validate**. SchemaDrill asks Google for the models your key can
+   use. If Google is temporarily unavailable, SchemaDrill shows a built-in model list instead,
+   and the key has **not** been verified at that point.
+4. Choose a **Primary model** and, optionally, one **Fallback model**.
 
-## How to add a key
+## Where your key goes
 
-1. Create an API key in your provider's console (billing may be required for some providers).
-2. In SchemaDrill, open **Settings > LLM keys** and click **Add key**.
-3. Choose the provider, paste the key, give it a label (for example "personal Gemini"), and pick
-   a default model.
-4. SchemaDrill makes a small test call to validate it, then stores it **encrypted**.
-5. After saving, the key is never shown again. You will only see the provider, label, last
-   4 characters, and status.
+| Place | What happens |
+| --- | --- |
+| Your browser | The key is held in the page's memory only. It is not written to `sessionStorage`, `localStorage` or cookies |
+| Your browser, preferences | The provider, chosen models and model list are saved in `sessionStorage`. They don't contain the key |
+| Requests to SchemaDrill | Sent over HTTPS in the `X-LLM-Api-Key` header with each query and validation |
+| SchemaDrill's server | Held in memory while handling requests, and used to call Gemini. It is **not saved** to a database or file |
+| Model list cache | Kept in server memory for up to an hour, indexed by a keyed hash of your key, not the key itself |
+| Logs | SchemaDrill is designed to redact your key from logs and error messages |
 
-## Several keys and fallback
+Because the server doesn't save your key, there is nothing to encrypt for storage and nothing
+to delete from an account.
 
-You can save multiple keys and mark one as the default. You can also set an order, so if the
-first key fails, SchemaDrill automatically tries the next.
+**You need to paste the key again after reloading or closing the page.** **Clear key**, signing
+out, or Google rejecting the key also removes it from the page.
 
-## What happens when a key stops working
+Any script running on the SchemaDrill page while your key is loaded could potentially access
+it. Consider a separate key for SchemaDrill, set spending limits in your Google account, and
+revoke the key in Google AI Studio when you no longer need it.
 
-| Problem | Status | What SchemaDrill does |
-| --- | --- | --- |
-| Invalid, revoked, or expired key | `invalid` | Stops using it and asks you to replace it |
-| Rate limited | `rate_limited` | Retries with backoff, then tries your next key |
-| Out of quota or credits | `out_of_quota` | Pauses that key and tells you which one ran out |
-| Provider outage | `degraded` | Retries, then tries your next key |
+## Fallback model
 
-**Nothing is lost:** if a question fails because of a key problem, it stays on screen. Fix or
-replace the key, then press **Retry** to get the answer without retyping.
+If calls to the primary model keep failing with temporary errors (for example rate limits or
+service errors), SchemaDrill can switch **once** to your fallback model for the rest of that
+request. It uses the same key. It doesn't switch for an invalid key.
 
-## Security
+## Limits and errors
 
-- Keys are encrypted at rest and never written to logs.
-- The API cannot return a saved key. To change one, replace or delete it.
-- Delete a key from Settings at any time. It is removed from storage immediately.
-- Also consider setting a spending limit in your provider's console.
+| Limit | Default |
+| --- | --- |
+| Queries with your key | 30 per minute |
+| Key validations | 5 per minute |
+| Free tier (no key) | 5 per hour and 15 per day per user, plus a limit shared by all users |
+
+| Problem | What you see |
+| --- | --- |
+| Google rejects the key | A message to update your key; the page removes it |
+| Your Gemini quota or rate limit is exceeded | A quota message. Wait, switch models, or check your Google quota |
+| Gemini is temporarily unavailable | A "busy or unavailable" message. Try again later |
+
+SchemaDrill doesn't save multiple keys, rotate between keys, or retry a failed question for you
+later.

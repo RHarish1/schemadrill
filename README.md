@@ -92,7 +92,7 @@ The full system diagram, request sequence, data model, CI/CD flow, and decision 
 | [docs/roadmap.md](docs/roadmap.md) | Shipped features and planned work, including multi-provider BYOK and CSV / Excel upload |
 | [docs/solution-design.md](docs/solution-design.md) | Initial technical approach for each planned problem: encryption, isolation, SSRF, dead credentials, multi-LLM, uploads |
 | [docs/wiki/connect-neon.md](docs/wiki/connect-neon.md) | How to copy your Neon connection string, create a read-only role, and how long it is kept |
-| [docs/wiki/byok-keys.md](docs/wiki/byok-keys.md) | Design notes for multi-provider keys (partly planned; only Gemini is supported today) |
+| [docs/wiki/byok-keys.md](docs/wiki/byok-keys.md) | How to use your own Gemini key, where it goes, and what the limits are |
 | [docs/why-no-neon-oauth.md](docs/why-no-neon-oauth.md) | Why this free project does not use Neon OAuth |
 | [docs/modules.md](docs/modules.md) | Module map |
 | [docs/implementation-notes.md](docs/implementation-notes.md) | Technical history of retry, pipeline, and evaluation work |
