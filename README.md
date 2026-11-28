@@ -11,33 +11,38 @@ The repository also contains a reproducible evaluation harness and a small React
 
 ## Benchmark & Ablation Results
 
-### 1. Current Production Pipeline (`gemini-3.1-flash-lite` + Prompt & Guard Hardening)
+Chinook scored 82.6% (19/23) result-set accuracy with 100.0% SQL execution success on the 23-question suite. The deploy gate is a separate, smaller check of 5 questions.
+
+The numbers below are historical snapshots, labelled with the commit that added them to this README. Prompts changed afterwards (`3e5cd1a`, `6d2ef95`), so they do not describe the current code.
+
+### 1. Pipeline results as of `3f168f6` (`gemini-3.1-flash-lite`)
 
 | Benchmark Suite | Questions | Result-Set Accuracy | SQL Execution Success | Mean Latency | Median (p50) | p95 Latency | Avg Prompt Tokens |
 |:---|---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| **Chinook Deploy Gate** (`evaluation/chinook/cases.json`) | 5 | **100.0%** (5/5) | **100.0%** (5/5) | 6.79s (2.6s warm) | 3.02s | 15.73s | 238 |
-| **Chinook Extended Suite** (`eval/questions.json`, `no_retry_no_fk`) | 23 | **82.6%** (19/23)\* | **100.0%** (23/23) | 5.98s | 4.27s | 16.70s | ~240 |
-| **Chinook Extended Suite** (`eval/questions.json`, `retry_no_fk`) | 23 | **82.6%** (19/23)\* | **100.0%** (23/23) | 7.70s | 5.32s | 19.97s | ~240 |
-| **E-commerce Multi-Table** (6 tables, `top_k=3`, No FK expansion) | 6 | **83.3%** (5/6) | **83.3%** (5/6) | 8.21s | 5.92s | 26.22s | ~290 |
-| **E-commerce Multi-Table** (6 tables, `top_k=3`, **+ 1-Hop FK Expansion**) | 6 | **100.0%** (6/6) | **100.0%** (6/6) | 8.65s | 6.10s | 26.50s | ~380 |
+| Chinook Extended Suite (`eval/questions.json`, `no_retry_no_fk`) | 23 | 82.6% (19/23)\* | 100.0% (23/23) | 5.98s | 4.27s | 16.70s | ~240 |
+| Chinook Extended Suite (`eval/questions.json`, `retry_no_fk`) | 23 | 82.6% (19/23)\* | 100.0% (23/23) | 7.70s | 5.32s | 19.97s | ~240 |
+| Chinook Deploy Gate (`evaluation/chinook/cases.json`) | 5 | 100.0% (5/5) | 100.0% (5/5) | 6.79s (2.6s warm) | 3.02s | 15.73s | 238 |
+| E-commerce Multi-Table (6 tables, `top_k=3`, No FK expansion) | 6 | 83.3% (5/6) | 83.3% (5/6) | 8.21s | 5.92s | 26.22s | ~290 |
+| E-commerce Multi-Table (6 tables, `top_k=3`, + 1-Hop FK Expansion) | 6 | 100.0% (6/6) | 100.0% (6/6) | 8.65s | 6.10s | 26.50s | ~380 |
 
-*\*All 23 Chinook queries execute with 0 SQL errors (`100.0%` execution success); the 4 result-set differences are prompts that ask for entity names without requesting primary-key IDs (e.g., "List the albums whose titles begin with the letter B"), where the model returns `SELECT title` while legacy `gold_sql` selects `album_id, title`.*
+\*All 23 Chinook queries executed with 0 SQL errors. The 4 result-set differences were column-selection mismatches, mostly omitted ID columns (e.g., for "List the albums whose titles begin with the letter B" the model returned `SELECT title` while `gold_sql` selects `album_id, title`).
 
-### 2. Historical 2×2 Ablation Matrix (Pre-Hardening Baseline Stress Test, 23 Chinook Questions)
+### 2. Historical 2×2 ablation matrix as of `fb28a0e` (23 Chinook questions, before prompt hardening)
 
-Measured across foreign-key retrieval expansion × stateless self-correction retries (`PostgreSQL EXPLAIN` + deterministic AST SQL guard) prior to prompt hardening, isolating the recovery power of each stage when first-pass generation is noisy:
+Foreign-key retrieval expansion × stateless retries.
 
 | Configuration | Result-Set Accuracy | SQL Execution Success | Mean Latency | Median (p50) | p95 Latency | Avg Prompt Tokens | Accuracy Delta |
 |:---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| **Vanilla LLM** (No retry, No FK expansion) | **30.4%** (7/23) | 47.8% | 5.87s | 4.06s | 13.79s | ~1,050 | Baseline |
-| **+ FK-Retrieval alone** (No retry, FK expansion) | **21.7%** (5/23) | 52.2% | 20.12s | 5.80s | 15.56s | ~2,800 | -8.7 pp |
-| **+ EXPLAIN Retry alone** (Self-correction, No FK) | **60.9%** (14/23) | 69.6% | 12.76s | 10.12s | 28.84s | ~1,350 | **+30.5 pp** |
-| **Full Pipeline** (FK-Retrieval + EXPLAIN Retry) | **47.8%** (11/23) | **78.3%** | 18.47s | 8.04s | 45.23s | ~3,100 | +17.4 pp |
+| Vanilla LLM (No retry, No FK expansion) | 30.4% (7/23) | 47.8% | 5.87s | 4.06s | 13.79s | ~1,050 | Baseline |
+| + FK-Retrieval alone (No retry, FK expansion) | 21.7% (5/23) | 52.2% | 20.12s | 5.80s | 15.56s | ~2,800 | -8.7 pp |
+| + EXPLAIN Retry alone (Self-correction, No FK) | 60.9% (14/23) | 69.6% | 12.76s | 10.12s | 28.84s | ~1,350 | +30.5 pp |
+| Full Pipeline (FK-Retrieval + EXPLAIN Retry) | 47.8% (11/23) | 78.3% | 18.47s | 8.04s | 45.23s | ~3,100 | +17.4 pp |
 
-### Key Findings
-1. **Deterministic EXPLAIN Self-Correction doubles accuracy on noisy generations (+30.5 pp):** Feeding deterministic PostgreSQL `EXPLAIN` diagnostic messages and SQL guard rejections back into Gemini resolves syntax and schema hallucinations, lifting accuracy from 30.4% to 60.9% in the baseline ablation and reaching **100.0%** on the Chinook deploy gate with current prompt/schema formatting.
-2. **When FK Expansion helps vs. hurts (+16.7 pp on 6-table E-commerce vs. -8.7 pp on 3-table Chinook):** On schemas larger than `top_k=3` (such as 6-table `ecommerce`), vector search on *"List products that were never ordered"* retrieves `order_items`, `orders`, and `shipments`—missing `products` (#4 by cosine similarity) and causing `sql_guard` to reject `ecommerce.products`. Enabling 1-hop FK expansion follows `order_items.product_id → products.product_id` and lifts accuracy from **83.3% to 100.0%**. Conversely, on small schemas where `top_k=3` already covers the target tables, eager FK expansion only adds prompt noise, validating why FK expansion is **off by default** and togglable per request (ADR #3 & ADR #20).
-3. **Bounded Latency & Token Budget:** Compact table DDL prompts keep input size around **238–380 tokens**, and stateless retry bounds p95 latency well within the monotonic 90-second query deadline.
+### Key findings (from the snapshots above)
+
+1. In the historical matrix, adding `EXPLAIN` retry raised accuracy from 30.4% to 60.9% (+30.5 pp). The 5-question Chinook deploy gate later scored 100.0%.
+2. On 6-table E-commerce with `top_k=3`, FK expansion was recorded raising accuracy from 83.3% to 100.0% (+16.7 pp) by adding the missed `products` table. On 3-table Chinook the historical matrix recorded -8.7 pp, and FK expansion is off by default (ADR #3 & ADR #20).
+3. Prompts were about 238–380 tokens in the `3f168f6` runs. Requests are bounded by a 90-second query deadline.
 
 ## What is implemented
 
@@ -48,6 +53,8 @@ Measured across foreign-key retrieval expansion × stateless self-correction ret
 - Read-only PostgreSQL execution and structured telemetry
 - Redis request rate limiting, concurrency admission, and provider retry controls
 - Neon Auth (Google) JWT verification and per-user dataset provisioning
+- User Neon database connections: read-only role check at connect and ingest time, SSRF checks with DNS pinning, and change scripts that are returned but never executed
+- Gemini bring-your-own-key (BYOK): the key is sent per request and never stored on the server
 - Cloud Build CI/CD that gates deploys on pytest and a live 100% Chinook evaluation
 - React/Vite frontend served by the same container
 - Chinook regression fixtures and BIRD Mini-Dev evaluation support
@@ -82,20 +89,18 @@ The full system diagram, request sequence, data model, CI/CD flow, and decision 
 | --- | --- |
 | [docs/architecture.md](docs/architecture.md) | Diagrams, architectural decisions (ADR log), known gaps, target architecture |
 | [docs/changelog.md](docs/changelog.md) | Shipped features timeline and bugs solved, from git history |
-| [docs/roadmap.md](docs/roadmap.md) | Planned work: connect your Neon database, multi-provider BYOK, run SQL on your own DB, CSV/PDF export, uploads |
+| [docs/roadmap.md](docs/roadmap.md) | Shipped features and planned work, including multi-provider BYOK and CSV / Excel upload |
 | [docs/solution-design.md](docs/solution-design.md) | Initial technical approach for each planned problem: encryption, isolation, SSRF, dead credentials, multi-LLM, uploads |
 | [docs/wiki/connect-neon.md](docs/wiki/connect-neon.md) | How to copy your Neon connection string, create a read-only role, and how long it is kept |
-| [docs/wiki/byok-keys.md](docs/wiki/byok-keys.md) | How to add Gemini, Claude, and GPT keys, and what happens when one expires or runs out |
+| [docs/wiki/byok-keys.md](docs/wiki/byok-keys.md) | Design notes for multi-provider keys (partly planned; only Gemini is supported today) |
 | [docs/why-no-neon-oauth.md](docs/why-no-neon-oauth.md) | Why this free project does not use Neon OAuth |
 | [docs/modules.md](docs/modules.md) | Module map |
 | [docs/implementation-notes.md](docs/implementation-notes.md) | Technical history of retry, pipeline, and evaluation work |
 
 ## Roadmap summary
 
-Next iteration: **Sign in with Google, connect your Neon database, bring your own LLM key (BYOK),
-pick a dataset, and ask in natural language.** Google sign-in (via Neon Auth) and curated-dataset
-querying are already live. Connecting your own Neon database (by connection string),
-multi-provider BYOK, and user-owned databases are planned.
+Shipped: Google sign-in (via Neon Auth), connecting your own Neon database by connection
+string, and Gemini BYOK. Next: multi-provider BYOK and CSV / Excel upload.
 See [docs/roadmap.md](docs/roadmap.md).
 
 ## Local development
