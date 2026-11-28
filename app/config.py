@@ -96,7 +96,7 @@ class Settings(BaseSettings):
     provider_timeout_seconds: float = 30.0
     log_level: str = "INFO"
 
-    # Phase 2a: Neon Connection & Ingestion settings
+    # User database connections
     environment: str = "development"
     allowed_db_host_suffixes: list[str] = [".neon.tech"]
     user_db_connect_timeout_seconds: float = 10.0
@@ -108,7 +108,7 @@ class Settings(BaseSettings):
     connection_mutation_limit: int = 10
     allow_private_db_hosts_for_tests: bool = False
 
-    # Phase 2b: User-DB Query Execution & Change-Script settings
+    # User database query limits
     allow_free_tier_on_user_db: bool = False
     user_db_max_result_bytes: int = 1_048_576
     user_db_max_cell_bytes: int = 65_536

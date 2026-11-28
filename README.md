@@ -340,7 +340,7 @@ selection, and optional model fallback.
    `X-LLM-Provider: gemini`) as HTTP headers on `/api/llm/validate` and `/query` —
    never in the JSON body or URL.
 
-#### Security model (Phase 1)
+#### Security model
 
 - **Never stored on the server, never logged:** Your key is wrapped in `SecretStr` on
   entry, used only to build a per-request client, and redacted from logs and traces;
