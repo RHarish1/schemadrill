@@ -19,7 +19,8 @@ GRANT USAGE ON SCHEMA public TO schemadrill_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO schemadrill_reader;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO schemadrill_reader;`;
 
-const REVOKE_ROLE_SQL = `REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM schemadrill_reader;
+const REVOKE_ROLE_SQL = `ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE SELECT ON TABLES FROM schemadrill_reader;
+REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM schemadrill_reader;
 REVOKE USAGE ON SCHEMA public FROM schemadrill_reader;
 REVOKE CONNECT ON DATABASE neondb FROM schemadrill_reader;
 DROP ROLE IF EXISTS schemadrill_reader;`;
