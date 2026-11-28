@@ -101,7 +101,7 @@ async def lifespan(app: FastAPI):
     close_pool()
 
 
-app = FastAPI(title="SchemaDrill", version="0.7.3", lifespan=lifespan)
+app = FastAPI(title="SchemaDrill", version="0.8.0", lifespan=lifespan)
 
 
 def _derive_request_id(request: Request) -> str:

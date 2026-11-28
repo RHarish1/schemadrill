@@ -1,6 +1,6 @@
 # Shipped Features and Bugs Solved
 
-Derived from `git log` (2026-09-26 to 2026-11-15). Hashes are abbreviated.
+Derived from `git log` (2026-09-26 to 2026-11-28). Hashes are abbreviated.
 
 ## Timeline of shipped features
 
@@ -39,6 +39,7 @@ Derived from `git log` (2026-09-26 to 2026-11-15). Hashes are abbreviated.
 | 11-15 | **v0.7.1**: dark-mode form controls and responsive layout | `6fa91fb` |
 | 11-15 | **v0.7.2**: logo mark, README banner and favicons | `37b2974` |
 | 11-15 | **v0.7.3**: query relevance and clarity gate with guidance card | `3e5cd1a` |
+| 11-28 | **v0.8.0**: SQL guard and user-table access hardening, foreign keys for read-only roles, retry feedback, default `top_k` 6, e-commerce benchmark version 2, code and docs cleanup | `794bb25`, `6d2ef95`, `6db98db`, `244f653`, `03a9e48`, `743d361`, `b7dbf24` |
 
 ## Feature inventory
 
@@ -82,3 +83,10 @@ Derived from `git log` (2026-09-26 to 2026-11-15). Hashes are abbreviated.
 | Connections | `500` connecting to `127.0.0.1:5432` on Cloud Run | Resolve through `control_plane_database_url` | `3f168f6` |
 | Connections | `500 UndefinedTable` for `tenant_connections` | Apply the schema and add an admin ingest secret | `d34eac4` |
 | Frontend | Unstyled light controls on the dark theme | Set `color-scheme: dark` and style form controls | `6fa91fb` |
+| Retry loop | Retry feedback templates were built and discarded | Put the template text in the retry prompt | `6d2ef95` |
+| Security | CTE names and SQL-in-a-string functions could get past the table policy | Resolve CTEs by scope and block those functions | `6db98db` |
+| Security | The role running model SQL could read `users` and `user_datasets` | Revoke access; read them over the control-plane connection | `244f653` |
+| Retrieval | Foreign keys were invisible to `SELECT`-only roles; multi-column keys were mispaired | Read `pg_catalog.pg_constraint` | `b7dbf24` |
+| Evaluation | A gold query counted one payment once per order item | Total items and payments separately; clarify questions | `03a9e48` |
+| Connections | The dialog's role removal SQL failed at `DROP ROLE` | Revoke default privileges first | `a1ddc47` |
+| Docs | Wikis and the key dialog misdescribed how credentials are kept | Describe the actual storage | `8335368`, `fa79a09` |
