@@ -26,7 +26,7 @@ Querying your own database also requires your own Gemini API key (BYOK) by defau
 | Connection string, including the password | In your browser tab's `sessionStorage`. SchemaDrill's database never stores it |
 | The same string, while a request runs | Sent over HTTPS in the `X-DB-Url` header and held in server memory for that request |
 | Connection label, hostname, database name, role name, schema names, status | SchemaDrill's database |
-| Table definitions (table and column names and types) and their embeddings | SchemaDrill's database. **Table rows are not stored or embedded** |
+| Table definitions (table and column names, types and foreign keys) and their embeddings | SchemaDrill's database. **Table rows are not stored or embedded** |
 | Your question and the definitions of the tables retrieved for it | Sent to Gemini. If a generated query fails, the retry also sends that SQL and the error message, which can quote values from the query or your data |
 | Query results | Returned to your browser. They are not sent to Gemini or stored |
 
@@ -100,10 +100,8 @@ does not run it.
 | Result size / single value | 1 MiB / 64 KiB |
 | Query time | 15 seconds |
 
-**Known limitation:** PostgreSQL does not show foreign keys to a read-only role through the
-views SchemaDrill currently reads. The stored table definitions therefore have no foreign
-keys, and the foreign-key expansion option adds no tables for your database. The model has to
-infer joins from column names.
+Table definitions include foreign keys between tables your role can read, which helps the model
+join tables. If you connected before foreign keys were supported, **Re-ingest** the connection.
 
 ## How long the connection is kept
 

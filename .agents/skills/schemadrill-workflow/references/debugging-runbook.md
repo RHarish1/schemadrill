@@ -70,7 +70,15 @@ SchemaDrill, organized by **Symptom → Root Cause → Fix & Invariant**.
 
 ---
 
-## 7. CI/CD & Container Build Gotchas
+## 7. Foreign Keys Hidden From `SELECT`-Only Roles
+
+- **Symptom:** FK expansion added no tables and ingested DDL had no `FOREIGN KEY` lines, with no error.
+- **Root Cause:** `information_schema.table_constraints` and `constraint_column_usage` hide constraints from roles that only have `SELECT`. Tests used fake cursors, so privilege rules never applied.
+- **Fix & Invariant:** Read `pg_catalog.pg_constraint`, pairing columns with `unnest(conkey, confkey)`. Test catalog queries against real PostgreSQL with a `SELECT`-only role (`tests/test_foreign_keys_postgres.py`).
+
+---
+
+## 8. CI/CD & Container Build Gotchas
 
 - **Cloud Build context size (`ffe92c9`):** Keep `*.whl` in `.gcloudignore` so local offline wheel caches (`wheels/`) are never uploaded to Cloud Build; `Dockerfile` installs from `wheels/` when present and falls back to the PyTorch CPU index in Cloud Build.
 - **CodeQL Action version pinning (`88dacf0`):** Pin `.github/workflows/codeql.yml` (`v4.39.1`) instead of relying on dynamic Default Setup when upstream bundle releases (`2.27.4`) return `HTTP 504`.

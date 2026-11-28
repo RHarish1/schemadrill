@@ -241,27 +241,24 @@ def _retrieve_with_fk_expansion(blocks: list[DDLBlock], db: str) -> RetrievalRes
 
     retrieved_in_db = sorted(key for key in original_keys if key[0] == db)
     table_names = sorted({table_name for _, table_name in retrieved_in_db})
+    # pg_catalog, not information_schema: the latter hides foreign keys from SELECT-only roles.
     catalog_query = """
         SELECT DISTINCT
-               tc.table_schema,
-               tc.table_name,
-               ccu.table_schema AS referenced_schema,
-               ccu.table_name AS referenced_table
-        FROM information_schema.table_constraints AS tc
-        JOIN information_schema.key_column_usage AS kcu
-          ON kcu.constraint_catalog = tc.constraint_catalog
-         AND kcu.constraint_schema = tc.constraint_schema
-         AND kcu.constraint_name = tc.constraint_name
-         AND kcu.table_schema = tc.table_schema
-         AND kcu.table_name = tc.table_name
-        JOIN information_schema.constraint_column_usage AS ccu
-          ON ccu.constraint_catalog = tc.constraint_catalog
-         AND ccu.constraint_schema = tc.constraint_schema
-         AND ccu.constraint_name = tc.constraint_name
-        WHERE tc.constraint_type = 'FOREIGN KEY'
+               source_namespace.nspname AS table_schema,
+               source.relname AS table_name,
+               target_namespace.nspname AS referenced_schema,
+               target.relname AS referenced_table
+        FROM pg_catalog.pg_constraint AS fk
+        JOIN pg_catalog.pg_class AS source ON source.oid = fk.conrelid
+        JOIN pg_catalog.pg_namespace AS source_namespace
+          ON source_namespace.oid = source.relnamespace
+        JOIN pg_catalog.pg_class AS target ON target.oid = fk.confrelid
+        JOIN pg_catalog.pg_namespace AS target_namespace
+          ON target_namespace.oid = target.relnamespace
+        WHERE fk.contype = 'f'
           AND (
-              (tc.table_schema = %s AND tc.table_name = ANY(%s))
-              OR (ccu.table_schema = %s AND ccu.table_name = ANY(%s))
+              (source_namespace.nspname = %s AND source.relname = ANY(%s))
+              OR (target_namespace.nspname = %s AND target.relname = ANY(%s))
           )
     """
     with readonly_connection() as connection:

@@ -24,7 +24,7 @@ class FakeCursor:
         return False
 
     def execute(self, query, params):
-        if "information_schema.table_constraints" in query:
+        if "pg_catalog.pg_constraint" in query:
             self.rows = self.neighbors
         else:
             self.rows = self.ddl_rows
