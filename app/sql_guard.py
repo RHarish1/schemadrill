@@ -127,25 +127,7 @@ _ALWAYS_DISALLOWED_NODES = (
 
 # Reject mutation, DDL, locking, and session/command AST nodes anywhere in the tree
 # (for example, inside data-modifying CTEs like WITH d AS (DELETE ... RETURNING *) SELECT ...).
-_DISALLOWED_MUTATION_NODES = (
-    exp.Insert,
-    exp.Update,
-    exp.Delete,
-    exp.Merge,
-    exp.Create,
-    exp.Drop,
-    exp.Alter,
-    exp.TruncateTable,
-    exp.Copy,
-    exp.Grant,
-    exp.Command,
-    exp.Into,
-    exp.Lock,
-    exp.Set,
-    exp.Transaction,
-    exp.Commit,
-    exp.Rollback,
-)
+_DISALLOWED_MUTATION_NODES = _CHANGE_STATEMENT_TYPES + _ALWAYS_DISALLOWED_NODES
 
 
 def default_guard_config(
@@ -193,7 +175,7 @@ def _blocked_functions(statement: exp.Expression, blocked: Iterable[str]) -> lis
 
 
 def _statement_type(statement: exp.Expression) -> str:
-    if isinstance(statement, (exp.Select, exp.Union, exp.Intersect, exp.Except)):
+    if isinstance(statement, _READ_STATEMENT_TYPES):
         return "SELECT"
     return type(statement).__name__.upper()
 
@@ -252,21 +234,13 @@ def _collect_change_warnings(statements: list[exp.Expression]) -> list[str]:
     warnings: list[str] = []
     for stmt in statements:
         if isinstance(stmt, exp.Update) and stmt.args.get("where") is None:
-            msg = "UPDATE statement has no WHERE clause and will modify all rows."
-            if msg not in warnings:
-                warnings.append(msg)
+            warnings.append("UPDATE statement has no WHERE clause and will modify all rows.")
         elif isinstance(stmt, exp.Delete) and stmt.args.get("where") is None:
-            msg = "DELETE statement has no WHERE clause and will delete all rows."
-            if msg not in warnings:
-                warnings.append(msg)
+            warnings.append("DELETE statement has no WHERE clause and will delete all rows.")
         elif isinstance(stmt, exp.Drop):
-            msg = "DROP statement permanently deletes database objects."
-            if msg not in warnings:
-                warnings.append(msg)
+            warnings.append("DROP statement permanently deletes database objects.")
         elif isinstance(stmt, exp.TruncateTable):
-            msg = "TRUNCATE statement removes all rows from the target table."
-            if msg not in warnings:
-                warnings.append(msg)
+            warnings.append("TRUNCATE statement removes all rows from the target table.")
         elif isinstance(stmt, exp.Alter):
             if any(
                 isinstance(d, exp.Drop)
@@ -276,10 +250,10 @@ def _collect_change_warnings(statements: list[exp.Expression]) -> list[str]:
                 )
                 for d in stmt.find_all(exp.Drop)
             ):
-                msg = "ALTER statement drops one or more columns, permanently deleting data."
-                if msg not in warnings:
-                    warnings.append(msg)
-    return warnings
+                warnings.append(
+                    "ALTER statement drops one or more columns, permanently deleting data."
+                )
+    return list(dict.fromkeys(warnings))
 
 
 def guard_sql(
