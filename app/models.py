@@ -27,7 +27,7 @@ class QueryRequest(BaseModel):
         description="The database identifier.",
     )
     top_k: int = Field(
-        default=3,
+        default=6,
         ge=1,
         le=10,
         description="Number of relevant tables to retrieve for schema context. Max is 10.",

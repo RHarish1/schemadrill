@@ -76,7 +76,7 @@ class Settings(BaseSettings):
     full_schema_retrieval: bool = False
     retrieval_backend: str = "pgvector"
     enable_fk_expansion: bool = False
-    top_k: int = 3
+    top_k: int = 6
     max_retries: int = 3
     disable_self_correction: bool = False
     max_result_rows: int = 1000

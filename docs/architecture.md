@@ -126,7 +126,7 @@ Two DB roles: `schemadrill_readonly` (serving) and `schemadrill_admin` (ingestio
 | --- | --- | --- | --- |
 | 1 | **FastAPI + Pydantic contracts** at every boundary | Typed, testable, OpenAPI for free | Some validation overhead |
 | 2 | **pgvector in the same Postgres** for schema retrieval (behind a `RetrievalProvider` protocol) | One datastore, no extra infra. HNSW cosine is enough for table-level DDL | pgvector is the only backend; another needs a new `RetrievalProvider` implementation |
-| 3 | **Retrieve table DDL, not full schema**; optional one-hop FK expansion and a full-schema baseline | Cuts prompt tokens and is ablatable | FK expansion off by default; recall depends on `top_k=3` |
+| 3 | **Retrieve table DDL, not full schema**; optional one-hop FK expansion and a full-schema baseline | Cuts prompt tokens and is ablatable | FK expansion off by default; recall depends on `top_k` (default 6) |
 | 4 | **Stateless retry** (`RetryState` rebuilds the prompt each attempt, keeps only latest SQL/error) | The original loop accumulated messages, so token cost grew per retry | Model does not see older failures |
 | 5 | **Pipeline as `RetryState -> RetryState` stages**, validated each boundary | Isolated, testable stages; retrieval fixed across retries | Run-level DataFrame lives in a side context |
 | 6 | **Deterministic AST SQL guard** (sqlglot) before `EXPLAIN` | No LLM in the security path. Rejects non-SELECT, multi-statement, nested mutation/DDL/locking/command AST nodes (such as data-modifying CTEs, `SELECT ... INTO`, `FOR UPDATE`), out-of-scope tables, dangerous functions (including `set_config`), unbounded LIMIT | Generic error messages hide restricted names |

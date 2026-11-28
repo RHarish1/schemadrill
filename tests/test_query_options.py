@@ -142,7 +142,7 @@ def test_query_applies_default_and_custom_tuning_options_to_pipeline(monkeypatch
         default_body = default_resp.json()
         assert default_body["status"] == "success"
         assert default_body["attempts"] == 2
-        assert default_body["execution_trace"]["top_k"] == 3
+        assert default_body["execution_trace"]["top_k"] == 6
         assert default_body["execution_trace"]["fk_expansion"] is False
         assert default_body["execution_trace"]["retry_count"] == 1
 
@@ -166,7 +166,7 @@ def test_query_applies_default_and_custom_tuning_options_to_pipeline(monkeypatch
         assert no_retry_body["execution_trace"]["retry_count"] == 0
         assert no_retry_body["execution_trace"]["retrieved_tables"] == ["artist", "album"]
 
-    assert observed_retrieval_args == [(3, False), (5, True)]
+    assert observed_retrieval_args == [(6, False), (5, True)]
 
 
 def test_query_allows_up_to_three_retries_when_requested(monkeypatch):

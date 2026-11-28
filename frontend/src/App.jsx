@@ -29,9 +29,9 @@ import { downloadCsvFile, downloadPdfReport } from "./utils/export";
 import "./styles.css";
 
 const MAX_TIMEOUT_MS = 2_147_483_647;
-const TOP_K_OPTIONS = [1, 2, 3, 4, 5];
+const TOP_K_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 const MAX_RETRIES_OPTIONS = [0, 1, 2, 3];
-const DEFAULT_TOP_K = 3;
+const DEFAULT_TOP_K = 6;
 const DEFAULT_FK_EXPANSION = false;
 const DEFAULT_MAX_RETRIES = 1;
 
@@ -68,7 +68,7 @@ function App() {
   const [datasetsLoading, setDatasetsLoading] = useState(false);
   const [dataset, setDataset] = useState(initialDraft?.dataset || "");
   const [question, setQuestion] = useState(initialDraft?.question || "");
-  const [topK, setTopK] = useState(() => clampInt(initialDraft?.topK, 1, 5, DEFAULT_TOP_K));
+  const [topK, setTopK] = useState(() => clampInt(initialDraft?.topK, 1, 10, DEFAULT_TOP_K));
   const [fkExpansion, setFkExpansion] = useState(() => Boolean(initialDraft?.fkExpansion));
   const [maxRetries, setMaxRetries] = useState(() =>
     clampInt(initialDraft?.maxRetries, 0, 3, DEFAULT_MAX_RETRIES),
@@ -744,7 +744,7 @@ function App() {
                       id="top-k-tooltip"
                       label="Explain top-k tradeoffs"
                       align="left"
-                      text="Tables retrieved for SQL context. Low k (1–2) is faster with fewer tokens but may miss tables; high k (4–5) improves multi-table recall at higher latency and token cost."
+                      text="Tables retrieved for SQL context. Low k (1–3) uses fewer tokens but may miss tables; high k (7–10) improves multi-table recall at higher latency and token cost."
                     />
                   </div>
                   <select

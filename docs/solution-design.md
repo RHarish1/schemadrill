@@ -293,7 +293,7 @@ bill without needing user databases.
 
 ## 14. Per-request retrieval & retry tuning parameters (shipped in v0.4.0)
 
-- **Decision:** Expose optional bounded tuning parameters on `QueryRequest` (`top_k: int = 3`
+- **Decision:** Expose optional bounded tuning parameters on `QueryRequest` (`top_k: int = 6`
   with `1 <= top_k <= 10`, `fk_expansion: bool = False`, and `max_retries: int = 1` with
   `0 <= max_retries <= 3`) and surface them in the authenticated frontend UI (`top_k` dropdown
   `1..5` with tradeoff tooltip, `max_retries` dropdown `0..3`, and `fk_expansion` switch).
