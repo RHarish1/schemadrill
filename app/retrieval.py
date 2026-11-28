@@ -145,20 +145,8 @@ class TenantPgVectorRetrievalProvider:
         return RetrievalResult(blocks=final_blocks, fk_added=fk_added)
 
 
-class UnavailableRetrievalProvider:
-    def __init__(self, backend: str) -> None:
-        self.backend = backend
-
-    def retrieve(self, question: str, db: str, top_k: int) -> list[DDLBlock]:
-        raise RuntimeError(
-            f"Retrieval backend {self.backend!r} is configured but has no v0 adapter"
-        )
-
-
 _PROVIDER_FACTORIES: dict[str, Callable[[Settings], RetrievalProvider]] = {
     "pgvector": PgVectorRetrievalProvider,
-    "qdrant": lambda settings: UnavailableRetrievalProvider("qdrant"),
-    "faiss": lambda settings: UnavailableRetrievalProvider("faiss"),
 }
 
 

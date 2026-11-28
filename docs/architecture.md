@@ -125,7 +125,7 @@ Two DB roles: `schemadrill_readonly` (serving) and `schemadrill_admin` (ingestio
 | # | Decision | Why | Trade-off / consequence |
 | --- | --- | --- | --- |
 | 1 | **FastAPI + Pydantic contracts** at every boundary | Typed, testable, OpenAPI for free | Some validation overhead |
-| 2 | **pgvector in the same Postgres** for schema retrieval (behind a `RetrievalProvider` protocol) | One datastore, no extra infra. HNSW cosine is enough for table-level DDL | Qdrant/FAISS are declared but intentionally unimplemented |
+| 2 | **pgvector in the same Postgres** for schema retrieval (behind a `RetrievalProvider` protocol) | One datastore, no extra infra. HNSW cosine is enough for table-level DDL | pgvector is the only backend; another needs a new `RetrievalProvider` implementation |
 | 3 | **Retrieve table DDL, not full schema**; optional one-hop FK expansion and a full-schema baseline | Cuts prompt tokens and is ablatable | FK expansion off by default; recall depends on `top_k=3` |
 | 4 | **Stateless retry** (`RetryState` rebuilds the prompt each attempt, keeps only latest SQL/error) | The original loop accumulated messages, so token cost grew per retry | Model does not see older failures |
 | 5 | **Pipeline as `RetryState -> RetryState` stages**, validated each boundary | Isolated, testable stages; retrieval fixed across retries | Run-level DataFrame lives in a side context |

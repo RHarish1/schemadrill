@@ -64,7 +64,7 @@ Typed internal signals distinguish retryable failures (`parse_error`, `dry_run_e
 
 ## Retrieval Abstraction
 
-`app/retrieval.py` defines a `RetrievalProvider` protocol and a configuration-selected provider registry. `Settings.retrieval_backend` selects `pgvector`, `qdrant`, or `faiss` without branching in the pipeline. pgvector is the active v0 implementation. Qdrant and FAISS are explicit unavailable providers rather than pretending to be implemented.
+`app/retrieval.py` defines a `RetrievalProvider` protocol and a configuration-selected provider registry. `Settings.retrieval_backend` selects the provider without branching in the pipeline; `pgvector` is the only registered backend.
 
 The embedding model remains configuration-selected through `Settings.embedding_model`; the embedding loader already consumes that setting directly. No ablation behavior was added.
 
@@ -115,7 +115,7 @@ The evaluator tests cover unordered rows, duplicate preservation, NULL values, n
 ## Remaining Limitations
 
 - Gold and generated wall-clock SQL execution times are collected. Plan cost, rows scanned, index usage, and other query-plan metrics are not yet collected; the evaluation models remain extensible for those fields.
-- Qdrant and FAISS provider implementations are not wired yet; only their configuration boundary exists.
+- pgvector is the only retrieval backend.
 - The comparator's unordered/multiset/column-order policy is explicit and tested, but should still be checked against the exact BIRD or Spider reference evaluator before reporting those benchmark numbers as official.
 - A first-pass error categorizer now labels common timeout, missing-object, missing-table, missing-column, invalid-function, type, connection, and other execution errors. Driver-specific SQLSTATE mapping remains a future refinement.
 - The benchmark's system metrics such as LLM tokens, latency, retries, and retrieval latency remain separate from SQL correctness and are not folded into EX.
