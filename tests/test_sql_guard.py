@@ -168,3 +168,75 @@ def test_pipeline_hides_unauthorized_table_details(monkeypatch):
     assert result.status == "failed"
     assert result.reason == AUTHORIZATION_DENIED_MESSAGE
     assert "salary" not in result.reason
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # A non-recursive CTE reading its own name reads the real table.
+        "WITH users AS (SELECT * FROM users) SELECT * FROM users",
+        # A nested CTE must not hide the same name outside its scope.
+        "SELECT * FROM schema_embeddings, (WITH schema_embeddings AS (SELECT 1) SELECT 1) AS x",
+        # A later CTE is not visible to an earlier one.
+        "WITH a AS (SELECT * FROM users), users AS (SELECT 1) SELECT * FROM a",
+        # PostgreSQL treats the quoted CTE "Users" and the table users as different names.
+        'WITH "Users" AS (SELECT 1) SELECT * FROM users',
+        # A CTE in one UNION branch does not cover the other.
+        "(WITH users AS (SELECT 1) SELECT * FROM users) UNION SELECT user_id FROM users",
+    ],
+)
+def test_cte_names_do_not_hide_real_tables(sql):
+    result = guard_sql(sql, {"artist", "chinook.artist"})
+
+    assert not result.allowed
+    assert result.rejection_reason.startswith("Unauthorized table: ")
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "WITH a AS (SELECT name FROM chinook.artist) SELECT * FROM a",
+        "WITH a AS (SELECT name FROM chinook.artist), b AS (SELECT * FROM a) SELECT * FROM b",
+        "WITH a AS (SELECT name FROM chinook.artist) SELECT * FROM (SELECT * FROM a) AS s",
+        "WITH a AS (SELECT name FROM chinook.artist) SELECT 1 FROM chinook.artist "
+        "WHERE name IN (SELECT name FROM a)",
+        "WITH a AS (SELECT name FROM chinook.artist) SELECT * FROM a UNION SELECT * FROM a",
+        "WITH A AS (SELECT name FROM chinook.artist) SELECT * FROM a",
+        "WITH RECURSIVE n AS (SELECT 1 AS i UNION ALL SELECT i + 1 FROM n WHERE i < 3) "
+        "SELECT * FROM n",
+    ],
+)
+def test_legitimate_cte_references_are_allowed(sql):
+    result = guard_sql(sql, {"artist", "chinook.artist"})
+
+    assert result.allowed, result.rejection_reason
+
+
+def test_change_target_is_checked_even_when_a_cte_shares_its_name():
+    config = default_guard_config(mode="user_db", allow_change_scripts=True)
+
+    result = guard_sql("WITH secret AS (SELECT 1) DELETE FROM secret", {"artist"}, config)
+
+    assert not result.allowed
+    assert result.rejection_reason == "Unauthorized table: secret"
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "query_to_xml('select * from public.users', true, true, '')",
+        "pg_catalog.\"query_to_xml\"('select 1', true, true, '')",
+        "query_to_xml_and_xmlschema('select 1', true, true, '')",
+        "table_to_xml('public.users', true, true, '')",
+        "schema_to_xml('public', true, true, '')",
+        "database_to_xml(true, true, '')",
+        "cursor_to_xml('c', 1, true, true, '')",
+        "ts_stat('select to_tsvector(email) from public.users')",
+        "ts_rewrite(to_tsquery('a'), 'select t, s from aliases')",
+    ],
+)
+def test_functions_that_run_sql_from_text_are_blocked(call):
+    result = guard_sql(f"SELECT {call}, name FROM chinook.artist", {"chinook.artist"})
+
+    assert not result.allowed
+    assert result.rejection_reason == "Blocked PostgreSQL function"

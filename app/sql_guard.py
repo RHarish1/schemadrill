@@ -13,8 +13,8 @@ DEMO_CHANGE_REJECTED_MESSAGE = (
     "Connect your own Neon database to generate change scripts."
 )
 
-# These functions expose server files, large objects, or outbound database
-# capabilities. Extensions can add more names through SQLGuardConfig.
+# These functions expose server files, large objects, outbound database
+# capabilities, or hidden table access. Extensions can add more names through SQLGuardConfig.
 BLOCKED_FUNCTIONS = {
     "pg_read_file",
     "pg_read_binary_file",
@@ -37,6 +37,29 @@ BLOCKED_FUNCTIONS = {
     "pg_terminate_backend",
     "pg_cancel_backend",
     "pg_reload_conf",
+    # These run SQL, or read a relation, named in a string that the AST walk can't inspect.
+    "query_to_xml",
+    "query_to_xmlschema",
+    "query_to_xml_and_xmlschema",
+    "cursor_to_xml",
+    "cursor_to_xmlschema",
+    "table_to_xml",
+    "table_to_xmlschema",
+    "table_to_xml_and_xmlschema",
+    "schema_to_xml",
+    "schema_to_xmlschema",
+    "schema_to_xml_and_xmlschema",
+    "database_to_xml",
+    "database_to_xmlschema",
+    "database_to_xml_and_xmlschema",
+    "ts_stat",
+    "ts_rewrite",
+    "crosstab",
+    "crosstab2",
+    "crosstab3",
+    "crosstab4",
+    "connectby",
+    "xpath_table",
 }
 
 _DEMO_DENIED_SCHEMAS = {"vault"}
@@ -149,16 +172,56 @@ def _canonical_table(table: exp.Table) -> str:
     return ".".join(parts).lower()
 
 
+def _folded_name(identifier: exp.Expression) -> str:
+    """Return a name as PostgreSQL compares it: quoted keeps case, unquoted is lowercased."""
+    name = str(identifier.this)
+    return name if identifier.args.get("quoted") else name.lower()
+
+
+def _cte_names(ctes: list[exp.Expression]) -> set[str]:
+    return {_folded_name(cte.args["alias"].this) for cte in ctes}
+
+
+def _is_cte_reference(table: exp.Table) -> bool:
+    """Whether PostgreSQL would resolve this table name to a CTE that is in scope here.
+
+    Anything not provably a CTE is treated as a real table, so the table policy checks it.
+    """
+    if table.db or table.catalog or not isinstance(table.this, exp.Identifier):
+        return False
+    holder = table.parent if isinstance(table.parent, exp.Schema) else table
+    if (
+        isinstance(holder.parent, exp.Insert | exp.Update | exp.Delete | exp.Merge)
+        and holder.arg_key == "this"
+    ):
+        return False  # A write target is always a real table.
+
+    name = _folded_name(table.this)
+    child: exp.Expression = table
+    node = table.parent
+    while node is not None:
+        if isinstance(node, exp.With):
+            # Inside a CTE body only earlier CTEs are visible, plus itself if RECURSIVE.
+            end = child.index + (1 if node.args.get("recursive") else 0)
+            if name in _cte_names(node.expressions[:end]):
+                return True
+        else:
+            with_clause = node.args.get("with")
+            # When we arrive from the WITH clause itself, the branch above already checked it.
+            if with_clause is not None and with_clause is not child:
+                if name in _cte_names(with_clause.expressions):
+                    return True
+        child, node = node, node.parent
+    return False
+
+
 def _physical_tables(statement: exp.Expression) -> list[str]:
-    cte_names = {
-        cte.alias_or_name.lower() for cte in statement.find_all(exp.CTE) if cte.alias_or_name
-    }
     tables = []
     for table in statement.find_all(exp.Table):
-        canonical = _canonical_table(table)
-        # A CTE reference is not a physical table; inspect its definition instead.
-        if not table.db and not table.catalog and table.name.lower() in cte_names:
+        # A CTE reference is not a physical table; its definition is walked separately.
+        if _is_cte_reference(table):
             continue
+        canonical = _canonical_table(table)
         if canonical and canonical not in tables:
             tables.append(canonical)
     return sorted(tables)
