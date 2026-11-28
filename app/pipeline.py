@@ -51,9 +51,12 @@ class PipelineStage(Protocol):
 
 
 class _RetryStage(Exception):
-    def __init__(self, kind: str, detail: str) -> None:
+    def __init__(self, kind: str, detail: str, *, model_detail: str | None = None) -> None:
         self.kind = kind
+        # `detail` is safe to log and show to the user; `model_detail` only goes into the
+        # retry prompt.
         self.detail = detail
+        self.model_detail = model_detail or detail
 
 
 class _TerminalStage(Exception):
@@ -395,7 +398,11 @@ def build_pipeline_stages(
                     duration_ms=validation_ms,
                     details=validation_checks,
                 )
-            raise _RetryStage(kind, guard_result.user_facing_message or "Security policy rejection")
+            raise _RetryStage(
+                kind,
+                guard_result.user_facing_message or "Security policy rejection",
+                model_detail=(guard_result.rejection_reason or "").partition("\n")[0],
+            )
 
         if guard_result.intent == "read" and _is_tableless_literal_reply(
             guard_result.sql or "", guard_result.referenced_tables
@@ -713,6 +720,7 @@ def run_pipeline(
     trace_token = set_current_trace(internal_trace)
 
     state = RetryState(question=question, attempt=1)
+    failure_reason: str | None = None
     result: dict[str, object] = {}
     stages = build_pipeline_stages(
         question,
@@ -753,7 +761,8 @@ def run_pipeline(
                                 stage(RetryState.model_validate(state))
                             )
                 except _RetryStage as error:
-                    state.last_error = error.detail
+                    failure_reason = error.detail
+                    state.last_error = feedback(error.kind, error.model_detail)["content"]
                     if attempt < effective_attempt_budget:
                         internal_trace.record_pipeline_retry(error.kind)
                     logger.info(
@@ -776,7 +785,6 @@ def run_pipeline(
                                 "error": None,
                             }
                         )
-                    feedback(error.kind, error.detail)
                     continue
                 except _TerminalStage as error:
                     internal_trace.log_internal_telemetry(status="failed")
@@ -860,7 +868,7 @@ def run_pipeline(
             get_request_id(),
             db,
             effective_attempt_budget,
-            "[redacted_user_db]" if is_user_db else sanitize_log_detail(state.last_error),
+            "[redacted_user_db]" if is_user_db else sanitize_log_detail(failure_reason),
         )
         internal_trace.log_internal_telemetry(status="failed")
         public_trace = build_public_execution_trace(internal_trace, finalize=True)
@@ -868,7 +876,7 @@ def run_pipeline(
         return QueryResult(
             status="failed",
             sql=state.last_sql,
-            reason=state.last_error or "unknown pipeline failure",
+            reason=failure_reason or "unknown pipeline failure",
             attempts=effective_attempt_budget,
             hint_code="schema_maybe_stale" if stale else None,
             hint_message=(

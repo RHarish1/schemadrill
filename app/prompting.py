@@ -90,8 +90,8 @@ def messages_for_retry(
 def estimate_prompt_tokens(messages: list[dict[str, str]]) -> int:
     """Estimate Gemini prompt tokens without making a network call.
 
-    Gemini's tokenizer is model-specific; the production client can use the
-    provider count endpoint. This stable estimate is useful for retry-shape tests.
+    Gemini's tokenizer is model-specific, so this is only a stable approximation
+    for traces and retry-shape tests.
     """
     return max(1, sum(len(message["content"].encode("utf-8")) for message in messages) // 4)
 
@@ -100,7 +100,7 @@ def feedback(kind: str, detail: str) -> dict[str, str]:
     templates = {
         "sql_guard": (
             "The generated SQL was rejected by the deterministic security policy. "
-            "Return a corrected SQL query only."
+            "Return a corrected SQL query only. Rejection reason: {detail}"
         ),
         "parse_error": (
             "The generated SQL could not be parsed as PostgreSQL. Return a corrected SQL query "

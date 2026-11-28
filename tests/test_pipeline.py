@@ -33,7 +33,7 @@ def _retrieve(question, db, top_k):
 
 def test_parse_error_retries_then_executes(monkeypatch):
     generated = iter([SqlResponse(sql="SELECT FROM"), SqlResponse(sql="SELECT 1")])
-    feedback_messages = []
+    prompts = []
     executed = []
 
     monkeypatch.setattr("app.pipeline.readonly_connection", lambda: _connection())
@@ -41,48 +41,63 @@ def test_parse_error_retries_then_executes(monkeypatch):
         "app.pipeline.execute",
         lambda connection, sql, max_rows: executed.append(sql) or FakeDataFrame(),
     )
-    monkeypatch.setattr(
-        "app.pipeline.feedback",
-        lambda kind, detail: feedback_messages.append(kind) or {"role": "user", "content": detail},
-    )
 
     result = run_pipeline(
         "question",
         "chinook",
         settings=_settings(),
         retrieve=_retrieve,
-        generate_sql=lambda messages: next(generated),
+        generate_sql=lambda messages: prompts.append(messages) or next(generated),
     )
 
     assert result.status == "success"
     assert result.attempts == 2
-    assert feedback_messages == ["parse_error"]
+    retry_prompt = prompts[1][1]["content"]
+    assert "could not be parsed as PostgreSQL" in retry_prompt
+    assert "Parser detail: SQL parse error:" in retry_prompt
     assert executed == ["SELECT 1 LIMIT 1000"]
 
 
 def test_dry_run_error_retries_with_specific_feedback(monkeypatch):
     generated = iter([SqlResponse(sql="SELECT missing"), SqlResponse(sql="SELECT 1")])
-    feedback_messages = []
+    prompts = []
 
     monkeypatch.setattr("app.pipeline.readonly_connection", lambda: _connection())
     monkeypatch.setattr("app.pipeline.dry_run", _dry_run_fails_once)
     monkeypatch.setattr("app.pipeline.execute", lambda connection, sql, max_rows: FakeDataFrame())
-    monkeypatch.setattr(
-        "app.pipeline.feedback",
-        lambda kind, detail: feedback_messages.append(kind) or {"role": "user", "content": detail},
-    )
 
     result = run_pipeline(
         "question",
         "chinook",
         settings=_settings(),
         retrieve=_retrieve,
-        generate_sql=lambda messages: next(generated),
+        generate_sql=lambda messages: prompts.append(messages) or next(generated),
     )
 
     assert result.status == "success"
     assert result.attempts == 2
-    assert feedback_messages == ["dry_run_error"]
+    assert "failed PostgreSQL EXPLAIN validation" in prompts[1][1]["content"]
+
+
+def test_guard_rejection_reason_reaches_model_but_not_user():
+    prompts = []
+
+    result = run_pipeline(
+        "question",
+        "chinook",
+        settings=_settings(),
+        retrieve=_retrieve,
+        generate_sql=lambda messages: prompts.append(messages)
+        or SqlResponse(sql=f"SELECT * FROM secret_{len(prompts)}"),
+    )
+
+    assert result.status == "failed"
+    assert result.reason == "You do not have access to the requested data."
+    assert "Rejection reason: Unauthorized table: secret_1" in prompts[1][1]["content"]
+    # Stateless retry: attempt 3 carries only attempt 2's SQL and error.
+    assert len(prompts[2]) == 2
+    assert "secret_2" in prompts[2][1]["content"]
+    assert "secret_1" not in prompts[2][1]["content"]
 
 
 def test_retry_budget_returns_failure(monkeypatch):

@@ -29,12 +29,12 @@ The chosen fix was a Pydantic `RetryState` containing only:
 - `last_sql`
 - `last_error`
 
-`messages_for_retry()` reconstructs the system and user messages from that state for every attempt. The prior SQL and error are included only as the latest retry context. The Gemini client also exposes a provider token-count helper; tests use a deterministic local estimate so they do not require an API key.
+`messages_for_retry()` reconstructs the system and user messages from that state for every attempt. The prior SQL and error are included only as the latest retry context. Tests use a deterministic local token estimate so they do not require an API key.
 
 ### Retry Problems And Resolutions
 
 - **State declaration order:** `RetryState` initially referenced `DDLBlock` before it was declared. It was moved below `DDLBlock` so Pydantic can evaluate the annotation.
-- **Existing test seam:** removing the imported `feedback` symbol broke tests that monkeypatched `app.pipeline.feedback`. The symbol was retained as a compatibility/diagnostic hook; it is not appended to the outgoing prompt.
+- **Discarded feedback:** after the refactor, `app/pipeline.py` still called `feedback()` but ignored its return value, so the per-failure templates never reached the model. The tests mocked `feedback` and only checked that it was called. The template text is now stored in `last_error`, replacing the previous value on each attempt, and the tests assert on the retry prompt. The user-facing `reason` stays separate. Benchmark results recorded before this change did not include these templates.
 - **Token-test ambiguity:** comparing a pristine attempt with a retry is not meaningful because a retry must contain one latest SQL/error pair. The regression test compares equal-sized latest retry contexts, which detects accumulated history without conflating expected retry context with accumulation.
 - **Malformed patching:** an intermediate retrieval edit left the function body and provider declarations nested or mis-indented. The module was corrected and immediately checked with focused tests and Ruff.
 
