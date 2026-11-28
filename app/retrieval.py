@@ -21,6 +21,29 @@ class RetrievalProvider(Protocol):
     def retrieve(self, question: str, db: str, top_k: int) -> list[DDLBlock] | RetrievalResult: ...
 
 
+def _embed_and_search(
+    question: str, search: Callable[[list[float]], list[dict]]
+) -> tuple[list[dict], list[dict]]:
+    """Embed the question, run the vector search, and record both on the active trace."""
+    embed_started = time.perf_counter()
+    query_vector = embed_query(question)
+    embedding_duration_ms = (time.perf_counter() - embed_started) * 1000
+    rows = search(query_vector)
+    similarity_scores = [
+        {
+            "schema_name": row["schema_name"],
+            "table_name": row["table_name"],
+            "cosine_distance": float(row["cosine_distance"]),
+            "cosine_similarity": 1.0 - float(row["cosine_distance"]),
+        }
+        for row in rows
+    ]
+    trace = get_current_trace()
+    if trace is not None:
+        trace.record_embedding(embedding_duration_ms, similarity_scores)
+    return rows, similarity_scores
+
+
 class PgVectorRetrievalProvider:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
@@ -68,9 +91,6 @@ class TenantPgVectorRetrievalProvider:
         return self._expand_fks(blocks, db)
 
     def _retrieve_exact_pgvector(self, question: str, db: str, top_k: int) -> list[DDLBlock]:
-        embed_started = time.perf_counter()
-        query_vector = embed_query(question)
-        embedding_duration_ms = (time.perf_counter() - embed_started) * 1000
         query = """
             SELECT schema_name, table_name, ddl AS ddl_text,
                    embedding <=> %s::vector AS cosine_distance
@@ -79,26 +99,17 @@ class TenantPgVectorRetrievalProvider:
             ORDER BY embedding <=> %s::vector
             LIMIT %s
         """
-        with psycopg.connect(self.settings.control_plane_database_url) as connection:
-            with connection.cursor(row_factory=dict_row) as cursor:
-                cursor.execute(
-                    query,
-                    (query_vector, self.connection_id, self.user_id, db, query_vector, top_k),
-                )
-                rows = cursor.fetchall()
 
-        similarity_scores = [
-            {
-                "schema_name": row["schema_name"],
-                "table_name": row["table_name"],
-                "cosine_distance": float(row["cosine_distance"]),
-                "cosine_similarity": 1.0 - float(row["cosine_distance"]),
-            }
-            for row in rows
-        ]
-        trace = get_current_trace()
-        if trace is not None:
-            trace.record_embedding(embedding_duration_ms, similarity_scores)
+        def search(query_vector: list[float]) -> list[dict]:
+            with psycopg.connect(self.settings.control_plane_database_url) as connection:
+                with connection.cursor(row_factory=dict_row) as cursor:
+                    cursor.execute(
+                        query,
+                        (query_vector, self.connection_id, self.user_id, db, query_vector, top_k),
+                    )
+                    return cursor.fetchall()
+
+        rows, _ = _embed_and_search(question, search)
 
         return [
             DDLBlock(
@@ -162,9 +173,6 @@ def get_retrieval_provider(settings: Settings | None = None) -> RetrievalProvide
 
 
 def _retrieve_pgvector(question: str, db: str, top_k: int) -> list[DDLBlock]:
-    embed_started = time.perf_counter()
-    query_vector = embed_query(question)
-    embedding_duration_ms = (time.perf_counter() - embed_started) * 1000
     query = """
         SELECT schema_name, table_name, ddl_text,
                embedding <=> %s::vector AS cosine_distance
@@ -173,23 +181,14 @@ def _retrieve_pgvector(question: str, db: str, top_k: int) -> list[DDLBlock]:
         ORDER BY embedding <=> %s::vector
         LIMIT %s
     """
-    with readonly_connection() as connection:
-        with connection.cursor(row_factory=dict_row) as cursor:
-            cursor.execute(query, (query_vector, db, query_vector, top_k))
-            rows = cursor.fetchall()
 
-    similarity_scores = [
-        {
-            "schema_name": row["schema_name"],
-            "table_name": row["table_name"],
-            "cosine_distance": float(row["cosine_distance"]),
-            "cosine_similarity": 1.0 - float(row["cosine_distance"]),
-        }
-        for row in rows
-    ]
-    trace = get_current_trace()
-    if trace is not None:
-        trace.record_embedding(embedding_duration_ms, similarity_scores)
+    def search(query_vector: list[float]) -> list[dict]:
+        with readonly_connection() as connection:
+            with connection.cursor(row_factory=dict_row) as cursor:
+                cursor.execute(query, (query_vector, db, query_vector, top_k))
+                return cursor.fetchall()
+
+    rows, similarity_scores = _embed_and_search(question, search)
 
     logger.info(
         "vector_similarity_results db=%s question=%r top_k=%d results=%s",
