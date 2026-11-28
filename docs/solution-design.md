@@ -209,7 +209,9 @@ service's plain env values.
 
 ## 10. Fixing the control-plane write grants
 
-`schemadrill_readonly` can currently write to `users` and `user_datasets`.
+Current state: `schemadrill_readonly` has no access to `users` or `user_datasets`, because it runs
+model-generated SQL. `tenant.py` reads and writes them through the control-plane connection. The
+separate role below is still planned.
 - Create a `schemadrill_app` role for control-plane tables (`users`, `connections`,
   `llm_keys`, `query_history`) and use it only in `tenant.py` and the new connection code.
 - Leave `schemadrill_readonly` with `SELECT` on the demo schemas and `schema_embeddings` only.

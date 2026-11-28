@@ -21,7 +21,7 @@ ALTER TABLE public.user_datasets
 CREATE INDEX IF NOT EXISTS user_datasets_user_id_idx
   ON public.user_datasets(user_id);
 
-REVOKE INSERT, UPDATE, DELETE ON public.users, public.user_datasets
+-- The serving role runs model-generated SQL, so it gets no access to user records.
+-- The app reads these tables through the control-plane connection.
+REVOKE ALL ON public.users, public.user_datasets
   FROM schemadrill_readonly;
-GRANT SELECT ON public.users, public.user_datasets
-  TO schemadrill_readonly;

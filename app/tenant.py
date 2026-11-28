@@ -114,7 +114,7 @@ def provision_user(
 
 def get_user(user_id: str, settings: Settings | None = None) -> AuthenticatedUser | None:
     settings = settings or get_settings()
-    with psycopg.connect(settings.database_url) as connection:
+    with psycopg.connect(settings.control_plane_database_url) as connection:
         row = connection.execute(
             """
             SELECT user_id, email, display_name
@@ -134,7 +134,7 @@ def get_user(user_id: str, settings: Settings | None = None) -> AuthenticatedUse
 
 def user_has_dataset(user_id: str, dataset_id: str, settings: Settings | None = None) -> bool:
     settings = settings or get_settings()
-    with psycopg.connect(settings.database_url) as connection:
+    with psycopg.connect(settings.control_plane_database_url) as connection:
         row = connection.execute(
             """
             SELECT EXISTS (

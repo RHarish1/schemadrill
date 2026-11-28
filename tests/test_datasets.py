@@ -1,5 +1,8 @@
+from types import SimpleNamespace
+
 import pytest
 
+from app.config import Settings
 from evaluation.datasets import DATASETS, dataset_catalog, dataset_questions, get_dataset
 
 
@@ -222,3 +225,39 @@ def test_provision_user_captures_identity_and_backfills_existing_user(monkeypatc
         email="dana@example.com",
         display_name="Dana Scully",
     )
+
+
+def test_user_tables_are_not_readable_by_the_serving_role(monkeypatch):
+    from pathlib import Path
+
+    from app.tenant import get_user, user_has_dataset
+
+    used_urls = []
+
+    class Connection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, params=None):
+            return SimpleNamespace(fetchone=lambda: None if "email" in query else (True,))
+
+    def connect(url, **kwargs):
+        used_urls.append(url)
+        return Connection()
+
+    monkeypatch.setattr("app.tenant.psycopg.connect", connect)
+    settings = Settings(
+        database_url="postgresql://schemadrill_readonly:x@db:5432/schemadrill",
+        ingest_database_url="postgresql://schemadrill_admin:x@db:5432/schemadrill",
+    )
+
+    get_user("user-1", settings)
+    user_has_dataset("user-1", "chinook", settings)
+
+    assert used_urls == [settings.ingest_database_url] * 2
+    tenant_sql = (Path(__file__).resolve().parent.parent / "scripts" / "tenant.sql").read_text()
+    assert "REVOKE ALL ON public.users, public.user_datasets" in tenant_sql
+    assert "GRANT" not in tenant_sql

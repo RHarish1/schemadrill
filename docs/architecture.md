@@ -151,7 +151,7 @@ Two DB roles: `schemadrill_readonly` (serving) and `schemadrill_admin` (ingestio
 ## 7. Known gaps and risks (honest list)
 
 - **Tenant isolation is by dataset ACL, not data isolation.** All users share the same physical `chinook`, `ecommerce`, and other schemas. `user_datasets` only controls who may query which `schema_name`. That is fine for read-only demo data but not for user-owned data.
-- `schemadrill_readonly` is restricted to `SELECT` on `users` and `user_datasets` (`scripts/tenant.sql`), so `provision_user()` requires `INGEST_DATABASE_URL` (or an owner/writer `DATABASE_URL`) until a dedicated control-plane writer role (`schemadrill_app`) is added.
+- `schemadrill_readonly` has no access to `users` or `user_datasets` (`scripts/tenant.sql`), so user reads and writes require `INGEST_DATABASE_URL` (or an owner/writer `DATABASE_URL`) until a dedicated control-plane writer role (`schemadrill_app`) is added.
 - The Gemini key is **server-owned**: you pay for all usage (the motivation for BYOK).
 - Duplicate commits from a rebase (e.g. `c88289a`/`a3870bc`) exist in history. Cosmetic only.
 
