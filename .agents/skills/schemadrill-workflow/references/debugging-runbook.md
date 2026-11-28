@@ -57,7 +57,8 @@ SchemaDrill, organized by **Symptom → Root Cause → Fix & Invariant**.
 - **Symptom:** CodeQL alert `js/clear-text-storage-of-sensitive-data` on `frontend/src/llmKey.ts` (`fb28a0e`).
 - **Root Cause:** Serializing state containing `apiKey` into `window.sessionStorage.setItem()` exposes raw credentials to any same-origin script / XSS sink.
 - **Fix & Invariant:**
-  - Hold raw secrets (`apiKey` in `llmKey.ts`, `dbUrl` in `dbCreds.js`) exclusively in module-scoped JavaScript memory closures. Persist only non-sensitive metadata/preferences to `sessionStorage`.
+  - Hold the LLM `apiKey` (`llmKey.ts`) in module memory only, and persist only non-sensitive preferences to `sessionStorage`.
+  - **Not covered by this fix:** `dbCreds.js` still writes the full database connection string, including the password, to `sessionStorage`. Same-origin script could read it, so require a read-only database role.
 
 ---
 
@@ -66,7 +67,7 @@ SchemaDrill, organized by **Symptom → Root Cause → Fix & Invariant**.
 - **Key Findings & Fixes (`23349c7`, `a23e914`, `b2a71bf`, `3f168f6`):**
   - **Execution success != accuracy:** Always track `sql_execution_success_rate` and `result_set_accuracy` separately.
   - **Multiset row comparison:** Compare result sets using multisets (`Counter`) with numeric normalization and positional column values so duplicate rows are preserved and unaliased aggregates (`COUNT(*)`) do not cause false negatives.
-  - **1-hop FK expansion:** On small schemas where `top_k=3` covers the target tables, eager FK expansion adds prompt noise (-8.7 pp on Chinook). On wider multi-table schemas (`ecommerce`, 6 tables), 1-hop FK expansion recovers join targets outside `top_k=3` (`83.3% -> 100.0%`). Keep `fk_expansion` off by default and configurable per request.
+  - **1-hop FK expansion:** It only adds tables when `top_k` is below the schema's table count. Keep `fk_expansion` off by default and configurable per request. Publish accuracy comparisons only with saved raw results (see section 7 for the read-only role bug).
 
 ---
 

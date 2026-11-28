@@ -1,6 +1,6 @@
 # SchemaDrill Architecture
 
-Status as of 2026-11-07 (`main` at `73d9a4e`). Sections marked **Target** are planned, not shipped.
+Status as of 2026-11-28 (v0.8.0). This describes the code in the repository; section 8 lists what is planned.
 See [roadmap.md](roadmap.md) for planned work and [changelog.md](changelog.md) for shipped features and bugs solved.
 
 ## 1. System context (shipped)
@@ -14,20 +14,24 @@ flowchart LR
         EMB["Embedding model<br/>BAAI/bge-small-en-v1.5<br/>(preloaded, CPU)"]
     end
     NAuth["Neon Auth<br/>(Managed Better Auth + Google OAuth)"]
-    NPG[("Neon Postgres + pgvector<br/>users, user_datasets,<br/>schema_embeddings, dataset schemas")]
+    NPG[("Neon Postgres + pgvector<br/>users, connections, embeddings,<br/>demo schemas")]
+    UDB[("User's Neon database<br/>read-only role")]
     Redis[("Redis<br/>rate limiting")]
-    Gemini["Gemini API<br/>(server-owned key)"]
+    Gemini["Gemini API<br/>(server key or the user's key)"]
 
     User -->|HTML/JS| FE
     User -->|Sign in with Google| NAuth
     NAuth -->|JWT| User
-    User -->|"POST /query + Bearer JWT"| API
+    User -->|"Bearer JWT, optional X-LLM-Api-Key and X-DB-Url"| API
     API -->|"JWKS fetch / verify JWT"| NAuth
     API --> EMB
     API -->|"vector search, EXPLAIN, SELECT"| NPG
-    API -->|"allow()"| Redis
+    API -->|"schema ingestion, EXPLAIN, SELECT"| UDB
+    API -->|"check()"| Redis
     API -->|"structured SQL generation"| Gemini
 ```
+
+Without `REDIS_URL`, rate limits use an in-process limiter.
 
 ## 2. Request lifecycle (shipped)
 
@@ -36,53 +40,58 @@ sequenceDiagram
     autonumber
     participant B as Browser
     participant A as FastAPI /query
-    participant Au as auth.current_user_id
-    participant T as tenant
-    participant R as Redis
+    participant Au as auth.current_user
+    participant T as tenant / connections
+    participant R as Rate limiter
     participant P as pipeline
     participant V as pgvector retrieval
     participant G as Gemini
     participant S as sql_guard
-    participant D as Postgres (read-only role)
+    participant D as Demo DB or user DB
 
-    B->>A: POST /query {db, question, top_k?, fk_expansion?, max_retries?} + Bearer JWT
-    A->>Au: verify JWT (JWKS, issuer, aud)
-    Au-->>A: sub (user_id)
-    A->>T: provision_user(user_id) (idempotent)
-    A->>T: user_has_dataset(user_id, db)
-    A->>R: rate limit user:{id}
-    A->>A: concurrency semaphore (fast-fail 503)
-    A->>P: run_pipeline in worker thread
-    P->>V: embed question, top-k DDL (+ optional FK hop)
-    loop up to max_retries (stateless retry)
-        P->>G: system + question + DDL (+ last SQL/error only)
+    B->>A: POST /query {db, question, top_k?, fk_expansion?, max_retries?, connection_id?}
+    A->>Au: verify JWT (JWKS, issuer, optional audience)
+    Au-->>A: user (sub)
+    A->>T: provision_user (idempotent)
+    A->>T: user_has_dataset, or load and check the user's connection
+    A->>R: free tier: hour, day, global buckets. BYOK: per-minute bucket
+    A->>A: concurrency semaphores (fast-fail 503)
+    A->>P: run_pipeline in a worker thread, with a deadline
+    P->>V: embed question, top-k DDL (+ optional FK hop), once
+    loop attempts = 1 + max_retries (stateless retry)
+        P->>G: system + question + DDL (+ last SQL and feedback)
         G-->>P: SqlResponse (Instructor-validated)
-        P->>S: parse, SELECT-only, table scope, fn denylist, LIMIT
+        P->>S: parse, SELECT-only, table scope, function denylist, LIMIT
         P->>D: EXPLAIN (dry run)
-        P->>D: execute, fetch max_rows+1
     end
+    P->>D: execute in a read-only transaction, fetch max_rows+1
     P-->>A: QueryResult
-    A-->>B: SQL + rows + telemetry
+    A-->>B: SQL + rows + execution trace
 ```
+
+On a user database, a change request returns a script that is never explained or executed.
 
 ## 3. Pipeline stages (shipped)
 
 ```mermaid
 flowchart LR
-    RS[(RetryState<br/>question, retrieved_ddl,<br/>attempt, last_sql, last_error)]
-    R[retrieve<br/>once per run] --> G[generate] --> Gate["gate<br/>guard_sql + EXPLAIN"] --> E["execute<br/>row cap"]
-    Gate -- "parse_error / dry_run_error" --> G
+    RS[("RetryState<br/>question, retrieved_ddl,<br/>attempt, last_sql, last_error")]
+    R["retrieve<br/>once per run"] --> G[generate] --> Gate["gate<br/>guard_sql + EXPLAIN"] --> E["execute<br/>row and byte caps"]
+    Gate -- "parse_error / sql_guard / dry_run_error" --> G
     E -- "row_cap" --> G
     E -- "db error" --> Fail([terminal error])
+    G -- "irrelevant / needs_detail" --> Fail
     E --> OK([QueryResult])
     RS -.validated at every boundary.- R
 ```
+
+On a demo dataset, a change statement or a table-less text reply also ends the request without a retry.
 
 ## 4. Deployment and CI/CD (shipped)
 
 ```mermaid
 flowchart TD
-    Push[git push main] --> GHA["GitHub Actions<br/>ruff, black, pytest,<br/>frontend build + audit,<br/>docker/pgvector smoke,<br/>gold-as-generated eval = 1.0"]
+    Push[git push main] --> GHA["GitHub Actions<br/>ruff, black, pytest,<br/>frontend build + audit,<br/>docker/pgvector smoke,<br/>foreign-key check as SELECT-only role,<br/>gold-as-generated eval = 1.0"]
     Push --> CB["Cloud Build trigger<br/>cloudbuild.yaml"]
     CB --> B1[docker build<br/>PyPI fallback for torch]
     B1 --> B2["pytest inside image"]
@@ -97,6 +106,8 @@ flowchart TD
 ```mermaid
 erDiagram
     users ||--o{ user_datasets : owns
+    users ||--o{ tenant_connections : owns
+    tenant_connections ||--o{ tenant_schema_embeddings : has
     users {
         text user_id PK "Neon Auth JWT sub"
         text email
@@ -105,20 +116,40 @@ erDiagram
     }
     user_datasets {
         text dataset_id PK
-        text user_id PK_FK
+        text user_id PK
         text label
-        text schema_name "chinook, ecommerce, organization, complex_synthetic"
+        text schema_name
     }
     schema_embeddings {
         text schema_name PK
         text table_name PK
         text ddl_text
-        vector384 embedding "HNSW cosine"
+        vector embedding "384 dims, HNSW cosine"
     }
-    user_datasets }o--o{ schema_embeddings : "schema_name"
+    tenant_connections {
+        uuid id PK
+        text user_id FK
+        text host
+        text database
+        text role_name
+        text ingest_status
+        timestamptz expires_at
+    }
+    tenant_schema_embeddings {
+        uuid connection_id PK
+        text schema_name PK
+        text table_name PK
+        text user_id
+        text ddl
+        vector embedding "384 dims, exact scan"
+    }
 ```
 
-Two DB roles: `schemadrill_readonly` (serving) and `schemadrill_admin` (ingestion and provisioning).
+No table stores a database password or an LLM key. `schema_embeddings` describes the demo schemas.
+
+Database access uses two connections. The serving role (`schemadrill_readonly`) runs demo
+retrieval and model-generated SQL, and has no access to user or connection tables. The
+control-plane connection reads and writes those tables.
 
 ## 6. Architectural decisions (ADR log)
 
@@ -150,49 +181,24 @@ Two DB roles: `schemadrill_readonly` (serving) and `schemadrill_admin` (ingestio
 
 ## 7. Known gaps and risks (honest list)
 
-- **Tenant isolation is by dataset ACL, not data isolation.** All users share the same physical `chinook`, `ecommerce`, and other schemas. `user_datasets` only controls who may query which `schema_name`. That is fine for read-only demo data but not for user-owned data.
-- `schemadrill_readonly` has no access to `users` or `user_datasets` (`scripts/tenant.sql`), so user reads and writes require `INGEST_DATABASE_URL` (or an owner/writer `DATABASE_URL`) until a dedicated control-plane writer role (`schemadrill_app`) is added.
-- The Gemini key is **server-owned**: you pay for all usage (the motivation for BYOK).
+- **Demo isolation is by dataset ACL, not data isolation.** All users share the same physical `chinook`, `ecommerce`, and other schemas. `user_datasets` only controls who may query which `schema_name`. That is acceptable for read-only demo data. User-owned data is queried on the user's own database.
+- The control-plane connection is an owner or writer role until a dedicated role (`schemadrill_app`) exists.
+- The SQL guard blocks functions by name (a denylist). Database privileges are the stronger boundary.
+- Demo queries have no statement timeout in the application code.
+- With the default `top_k` of 6, every table in each demo dataset (at most 6) is retrieved and authorized.
+- The read-only check on user databases runs at inspect, ingest and re-ingest, not on each query, and does not cover every privilege.
+- The browser keeps database connection strings in `sessionStorage`. The LLM key is held in memory only.
+- Rate-limit fallback, concurrency limits and the model-list cache are per instance.
 - Duplicate commits from a rebase (e.g. `c88289a`/`a3870bc`) exist in history. Cosmetic only.
 
-## 8. Target architecture (planned, not implemented)
+## 8. Planned (not implemented)
 
-```mermaid
-flowchart LR
-    U([User]) -->|1. Sign in with Google| NA[Neon Auth]
-    U -->|2. Paste Neon connection string| CAT
-    U -->|3. Paste LLM API key| KS
+See [roadmap.md](roadmap.md).
 
-    subgraph SD["SchemaDrill (Cloud Run)"]
-        API[FastAPI]
-        KS["Credential service<br/>envelope encryption<br/>(Cloud KMS)"]
-        CAT["Connection and dataset registry"]
-        LLM["LLM provider router<br/>Gemini / OpenAI / Anthropic"]
-        PIPE["Pipeline<br/>retrieve, generate, guard, execute"]
-        ING["Schema introspection<br/>and embedding job"]
-        HIST[Query history and usage meter]
-    end
+- Providers other than Gemini, behind the existing `LLMProvider` interface.
+- CSV / Excel upload, using a separate writer credential.
+- A dedicated control-plane writer role, and schema migrations outside the request path.
+- Query history and usage metering.
 
-    CTL[("Control-plane DB<br/>users, connections,<br/>encrypted keys, history")]
-    UDB[("User's Neon database<br/>read-only role")]
-    VEC[("Per-tenant schema_embeddings")]
-
-    CAT -->|"encrypted connection string"| KS
-    API --> CAT --> CTL
-    KS --> CTL
-    API --> PIPE
-    PIPE --> LLM -->|user's own key| EXT["LLM providers"]
-    PIPE -->|"validated SELECT only"| UDB
-    CAT --> ING -->|introspect| UDB
-    ING --> VEC
-    PIPE --> VEC
-    PIPE --> HIST --> CTL
-```
-
-Design principles for the next iteration:
-
-1. **Control plane vs data plane.** SchemaDrill's own DB stores users, encrypted credentials, registry, history. User data stays in the user's Neon DB and is only touched through a least-privilege read-only role.
-2. **BYOK keys are never logged, never returned to the browser after save, and encrypted at rest** (envelope encryption with Cloud KMS; per-user DEK).
-3. **Per-request key injection:** the LLM client takes the key as a parameter and not from global settings, so Redis limits and metrics key off `user_id`.
-4. **Real multi-tenant isolation:** per-tenant `schema_embeddings` scoped by `(user_id, connection_id)`, and execution on the user's own database rather than a shared one.
-5. **SSRF and connection safety:** only Neon-issued hosts, TLS required, statement timeout, row cap, and connection pool per tenant with eviction.
+Storing connection strings or LLM keys on the server, with KMS encryption, was an earlier plan.
+The shipped design stores neither.
