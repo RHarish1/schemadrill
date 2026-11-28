@@ -173,10 +173,6 @@ def get_retrieval_provider(settings: Settings | None = None) -> RetrievalProvide
         ) from error
 
 
-def retrieve_schema(question: str, db: str, top_k: int) -> list[DDLBlock]:
-    return _retrieve_pgvector(question, db, top_k)
-
-
 def _retrieve_pgvector(question: str, db: str, top_k: int) -> list[DDLBlock]:
     embed_started = time.perf_counter()
     query_vector = embed_query(question)

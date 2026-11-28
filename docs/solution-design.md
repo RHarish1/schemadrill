@@ -324,7 +324,7 @@ bill without needing user databases.
     from `docker-compose.yml` during `docker compose up -d app`.
   - **Local development:** `docker compose up` runs `redis:7-alpine` with
     `REDIS_URL=redis://redis:6379/0` and zero external secrets; bare local runs without
-    `REDIS_URL` fall back cleanly to `AllowAllRateLimiter`.
+    `REDIS_URL` fall back cleanly to `InMemoryRateLimiter`.
 - **Why:**
   - Upstash scales to zero on a free tier and connects over public TLS (`rediss://`) without
     requiring a Serverless VPC Access connector, whereas GCP Memorystore starts around

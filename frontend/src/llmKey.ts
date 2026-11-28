@@ -32,7 +32,7 @@ function readFromSessionStorage(): StoredPreferences | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<StoredPreferences>;
     return {
-      provider: parsed.provider === "gemini" ? "gemini" : "gemini",
+      provider: "gemini",
       model: typeof parsed.model === "string" ? parsed.model : "",
       fallbackModel: typeof parsed.fallbackModel === "string" ? parsed.fallbackModel : "",
       models: Array.isArray(parsed.models) ? parsed.models : [],

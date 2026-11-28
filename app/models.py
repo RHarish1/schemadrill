@@ -155,13 +155,6 @@ class RetryState(BaseModel):
     last_error: str | None = None
 
 
-class PipelineFailure(Exception):
-    def __init__(self, reason: str, attempts: int) -> None:
-        super().__init__(reason)
-        self.reason = reason
-        self.attempts = attempts
-
-
 class RowCapExceeded(Exception):
     pass
 

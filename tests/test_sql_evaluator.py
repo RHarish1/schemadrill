@@ -2,7 +2,7 @@ from contextlib import contextmanager
 from decimal import Decimal
 
 from eval.evaluator import _error_category, evaluate_sql_pair
-from eval.result_compare import compare_result_sets, compare_results
+from eval.result_compare import compare_result_sets
 
 
 def test_identical_result_sets_match():
@@ -33,10 +33,6 @@ def test_different_values_do_not_match():
 def test_null_handling_remains_explicit():
     assert compare_result_sets(["value"], [(None,)], ["value"], [(None,)])
     assert not compare_result_sets(["value"], [(None,)], ["value"], [("NULL",)])
-
-
-def test_compare_results_legacy_alias_matches_new_name():
-    assert compare_results(["name"], [("A",)], ["name"], [("A",)])
 
 
 def test_evaluator_separates_execution_success_from_result_match():
@@ -74,8 +70,8 @@ def test_evaluator_records_generated_execution_failure():
 
 
 def test_empty_results_require_matching_columns():
-    assert compare_results(["id"], [], ["id"], [])
-    assert not compare_results(["id"], [], ["name"], [])
+    assert compare_result_sets(["id"], [], ["id"], [])
+    assert not compare_result_sets(["id"], [], ["name"], [])
 
 
 def test_error_categories_prefer_specific_database_errors():

@@ -30,7 +30,7 @@ evaluation.runner
 | `app/models.py` | Pydantic request, response, DDL, retry, and exception contracts | `AuthenticatedUser`, `QueryRequest`, `QueryResult`, `SqlResponse`, `RetryState`, `DDLBlock` | Validation only; no I/O |
 | `app/pipeline.py` | Ordered query workflow and retry orchestration | `PipelineStage: RetryState -> RetryState`; `run_pipeline()` | Calls retrieval, Gemini, PostgreSQL `EXPLAIN`, and execution; retains only latest retry SQL/error |
 | `app/prompting.py` | Stateless Gemini prompt construction | `build_messages()`, `messages_for_retry()` | Logs the exact generated prompt; does not accumulate prior messages |
-| `app/llm_client.py` | Structured Gemini generation and token counting | `generate()`, `count_prompt_tokens()` | Network calls to Gemini; validates output as `SqlResponse` through Instructor |
+| `app/llm_client.py` | Structured Gemini generation | `generate()` | Network calls to Gemini; validates output as `SqlResponse` through Instructor |
 | `app/retrieval.py` | Retrieval provider abstraction, pgvector lookup, and optional one-hop FK expansion | `RetrievalProvider`, `get_retrieval_provider()` | Embeds the question and queries `schema_embeddings`; optional catalog neighbors are appended in deterministic order; Qdrant/FAISS are explicit v0-unavailable providers |
 | `app/embedding.py` | Config-selected sentence-transformer loading and embedding | `embed_passage()`, `embed_query()` | Loads and caches the configured embedding model; CPU model loading can be expensive |
 | `app/db.py` | Shared PostgreSQL connection-pool boundary | `readonly_connection()`, `close_pool()` | Opens pooled connections and sets transactions read-only |
@@ -38,7 +38,7 @@ evaluation.runner
 | `app/trace.py` | Internal telemetry and sanitized public execution trace | `InternalTrace`, `build_public_execution_trace()` | Records per-stage internal telemetry for logging and serializes sanitized `ExecutionTraceResponse` (`top_k`, `fk_expansion`, `execution_mode`, and independent validation check statuses) |
 | `app/auth.py` | Neon Auth JWT verification | `current_user(request)`, `current_user_id(request)` | Fetches and caches JWKS; accepts EdDSA/RS256; checks issuer (configured value and normalized origin) and optional audience; extracts `sub`, `email`, and `display_name`, or raises 401/503 |
 | `app/tenant.py` | Per-user provisioning and dataset ACL | `provision_user()`, `get_user()`, `user_has_dataset()` | Ensures `users`/`user_datasets` tables; captures/backfills user email and display name; on first sight of a user seeds default datasets. Uses `INGEST_DATABASE_URL` when serving as the read-only role |
-| `app/reliability.py` | Rate limiting and provider metrics | `RedisRateLimiter`, `AllowAllRateLimiter`, `ReliabilityMetrics` | Redis calls; counters for rejections and timeouts |
+| `app/reliability.py` | Rate limiting and provider metrics | `RedisRateLimiter`, `InMemoryRateLimiter`, `ReliabilityMetrics` | Redis calls; counters for rejections and timeouts |
 | `app/executor.py` | PostgreSQL dry-run and bounded result execution | `dry_run()`, `execute()` | Runs `EXPLAIN`, fetches at most `max_result_rows + 1`, raises `RowCapExceeded`, returns a DataFrame |
 
 ## Pipeline Stages
@@ -70,7 +70,7 @@ Ingestion uses the admin database URL and writes vectors. Serving uses the read-
 
 `eval/evaluator.py` executes gold and generated SQL independently and returns `SQLEvalResult`. It records execution flags, errors/categories, canonical `result_match`, separate AST match, columns, row counts, and wall-clock execution time.
 
-`eval/result_compare.py` exposes one comparator, `compare_result_sets()`, with `compare_results()` as a compatibility alias. It compares result sets, not SQL text. Column order is significant; row order is ignored; duplicate rows are preserved; NULL is explicit; numeric representations are normalized.
+`eval/result_compare.py` exposes one comparator, `compare_result_sets()`. It compares result sets, not SQL text. Column order is significant; row order is ignored; duplicate rows are preserved; NULL is explicit; numeric representations are normalized.
 
 `eval/models.py` defines `SQLEvalResult` and `SQLEvalSummary` as Pydantic reporting contracts.
 

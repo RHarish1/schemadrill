@@ -492,8 +492,3 @@ def guard_sql(
         blocked_functions=blocked,
         limit_injected=limit_injected,
     )
-
-
-def validate_sql(sql: str) -> None:
-    """Backward-compatible syntax-only validation."""
-    sqlglot.parse_one(sql, read="postgres")

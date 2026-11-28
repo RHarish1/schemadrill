@@ -120,16 +120,6 @@ class InMemoryRateLimiter:
         return result.allowed, result.retry_after
 
 
-class AllowAllRateLimiter:
-    async def check(self, key: str, limit: int, window_seconds: int) -> RateLimitResult:
-        del key, window_seconds
-        return RateLimitResult(allowed=True, remaining=limit, retry_after=1)
-
-    async def allow(self, key: str, limit: int, window_seconds: int) -> tuple[bool, int]:
-        del key, limit, window_seconds
-        return True, 1
-
-
 @dataclass(frozen=True)
 class RetryPolicy:
     max_attempts: int
