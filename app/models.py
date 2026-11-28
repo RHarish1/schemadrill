@@ -163,9 +163,6 @@ class ByteCapExceeded(RowCapExceeded):
     pass
 
 
-FeedbackKind = Literal["parse_error", "dry_run_error", "row_cap", "sql_guard"]
-
-
 class InspectConnectionResponse(BaseModel):
     schemas: list[dict[str, Any]] = Field(
         description="List of schemas and table counts: [{'schema_name': str, 'table_count': int}]"
