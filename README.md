@@ -88,13 +88,16 @@ The full system diagram, request sequence, data model, CI/CD flow, and decision 
 | Doc | Contents |
 | --- | --- |
 | [docs/architecture.md](docs/architecture.md) | Diagrams, architectural decisions (ADR log), known gaps, target architecture |
+| [docs/ingestion.md](docs/ingestion.md) | When table embeddings are created, where they are stored, limits, failures and known problems |
+| [docs/api-reference.md](docs/api-reference.md) | Endpoints, headers, fields, error codes and limits |
+| [docs/configuration.md](docs/configuration.md) | Every environment variable, database roles, and running tests safely |
 | [docs/changelog.md](docs/changelog.md) | Shipped features timeline and bugs solved, from git history |
 | [docs/roadmap.md](docs/roadmap.md) | Shipped features and planned work, including multi-provider BYOK and CSV / Excel upload |
-| [docs/solution-design.md](docs/solution-design.md) | Initial technical approach for each planned problem: encryption, isolation, SSRF, dead credentials, multi-LLM, uploads |
+| [docs/solution-design.md](docs/solution-design.md) | What was designed, built and still planned: credentials, isolation, SSRF, LLM providers, ingestion, uploads |
 | [docs/wiki/connect-neon.md](docs/wiki/connect-neon.md) | How to copy your Neon connection string, create a read-only role, and how long it is kept |
 | [docs/wiki/byok-keys.md](docs/wiki/byok-keys.md) | How to use your own Gemini key, where it goes, and what the limits are |
 | [docs/why-no-neon-oauth.md](docs/why-no-neon-oauth.md) | Why this free project does not use Neon OAuth |
-| [docs/modules.md](docs/modules.md) | Module map |
+| [docs/modules.md](docs/modules.md) | Every module, the pipeline stages and the SQL guard |
 | [docs/implementation-notes.md](docs/implementation-notes.md) | Technical history of retry, pipeline, and evaluation work |
 
 ## Roadmap summary
@@ -106,26 +109,37 @@ See [docs/roadmap.md](docs/roadmap.md).
 ## Local development
 
 Requirements: Docker with Compose, Python 3.12, Node.js 20 for frontend development,
-and a Gemini API key for live generation.
+a Gemini API key for live generation, and a Neon Auth project for sign-in. Every endpoint
+except `/health`, `/docs`, `/redoc` and `/openapi.json` needs a signed-in user, so without Neon
+Auth you can run the evaluation commands but not the query API or UI.
 
 ```sh
 cp .env.example .env
-# Set GEMINI_API_KEY in .env.
+# Set GEMINI_API_KEY, NEON_AUTH_JWKS_URL, NEON_AUTH_ISSUER and VITE_NEON_AUTH_URL in .env.
 docker compose up -d --build
 docker compose ps
 curl --fail http://localhost:8000/health
 ```
 
-The database seed creates the Chinook fixture. Ingest its schema embeddings once:
+The database seed creates the Chinook tables. The other demo tables (`ecommerce`,
+`organization`, `complex_synthetic`) are created when the first user signs in. None of them has
+embeddings until you ingest it, and queries on a schema without embeddings fail. After signing in
+once, run:
 
 ```sh
-docker compose exec app python -m ingest.schema_ingest chinook
+for schema in chinook ecommerce organization complex_synthetic; do
+  docker compose exec app python -m ingest.schema_ingest "$schema"
+done
 ```
 
-Use the API:
+Run it again after changing a demo schema. See [docs/ingestion.md](docs/ingestion.md).
+
+Use the API with a Neon Auth JWT. Without one it returns `401`. (The browser sends it in the
+`Authorization` header, visible in the network tab while signed in.)
 
 ```sh
 curl -X POST http://localhost:8000/query \
+  -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"db":"chinook","question":"List the names of all artists."}'
 ```
@@ -138,6 +152,10 @@ cd frontend
 npm install
 npm run dev
 ```
+
+The Vite proxy forwards only `/query` and `/health`. Calls to `/api/*` (profile, datasets,
+connections, key validation) don't reach the backend, so sign-in features don't work on port 5173.
+Use port 8000 for those, or add `/api` to the proxy in `frontend/vite.config.js`.
 
 The public health indicator does not require sign-in. The first authenticated request
 creates the user record and provisions the default datasets idempotently. Add
@@ -241,11 +259,16 @@ service with pgvector, such as Neon, for the runtime database; Cloud Run does no
 provide PostgreSQL.
 
 Prepare the remote database by applying [scripts/init.sql](scripts/init.sql),
-[scripts/load_demo_dbs.sql](scripts/load_demo_dbs.sql), and schema ingestion:
+[scripts/tenant.sql](scripts/tenant.sql),
+[scripts/tenant_connections.sql](scripts/tenant_connections.sql),
+[scripts/load_demo_dbs.sql](scripts/load_demo_dbs.sql) and
+[scripts/load_benchmark_datasets.sql](scripts/load_benchmark_datasets.sql) as an owner role.
+`init.sql` sets the `schemadrill_readonly` password to `schemadrill`; change it before exposing the
+database. Then ingest each demo schema:
 
 ```sh
 INGEST_DATABASE_URL="$REMOTE_ADMIN_DATABASE_URL" \
-  .venv/bin/python -m ingest.schema_ingest chinook
+  .venv/bin/python -m ingest.schema_ingest chinook   # repeat for the other schemas
 ```
 
 Deploy from the repository root:
@@ -265,8 +288,10 @@ gcloud run deploy schemadrill \
   --timeout 300
 ```
 
-Configure `DATABASE_URL`, `GEMINI_API_KEY`, `MODEL_NAME`, `EMBEDDING_MODEL`, retrieval
-settings, and Redis settings on the service. Store credentials in Secret Manager rather
+Configure `DATABASE_URL` (as `schemadrill_readonly`), `INGEST_DATABASE_URL` (the control-plane
+role on the same host), `GEMINI_API_KEY`, the `NEON_AUTH_*` settings, `ENVIRONMENT=production`,
+and `REDIS_URL` on the service. All settings are in
+[docs/configuration.md](docs/configuration.md). Store credentials in Secret Manager rather
 than in the image or repository. A shared managed Redis instance is required for
 consistent rate limiting across multiple Cloud Run instances; set `REDIS_FAIL_OPEN`
 deliberately if availability should take precedence over enforcement during Redis
@@ -278,6 +303,7 @@ Verify the deployment:
 curl --fail https://YOUR_SERVICE_URL/health
 curl --fail https://YOUR_SERVICE_URL/
 curl --fail https://YOUR_SERVICE_URL/query \
+  -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"db":"chinook","question":"List the names of all artists."}'
 gcloud run services logs read schemadrill --region asia-south1 --limit 100
@@ -303,6 +329,9 @@ ruff check .
 black --check .
 ```
 
+One test connects to the `DATABASE_URL` in your `.env`. If that is a real database, override it as
+shown in [docs/configuration.md](docs/configuration.md#tests-and-env).
+
 If the repository virtual environment is present, use `.venv/bin/python` or activate it:
 
 ```sh
@@ -312,9 +341,9 @@ python -m pytest -q
 
 ### Authentication
 
-The API protects query, dataset, and metrics routes with Neon Managed Auth JWTs.
+The API protects every application route except `/health` with Neon Managed Auth JWTs.
 Configure `NEON_AUTH_JWKS_URL`, `NEON_AUTH_ISSUER`, and `NEON_AUTH_AUDIENCE` for
-the backend, and `VITE_NEON_AUTH_URL` for the frontend. Enable Google as a
+the backend (leaving the issuer or audience empty skips that check), and `VITE_NEON_AUTH_URL` for the frontend. Enable Google as a
 provider in Neon Auth and add each deployed frontend origin to its trusted
 domains. `/health` remains public for Cloud Run health checks.
 
@@ -348,7 +377,7 @@ selection, and optional model fallback.
 #### Security model
 
 - **Never stored on the server, never logged:** Your key is wrapped in `SecretStr` on
-  entry, used only to build a per-request client, and redacted from logs and traces;
+  entry, used only to build a per-request client, with redaction in logs and traces;
   it transits server memory per request only.
 - **Browser memory-only secret isolation (CWE-312 mitigation):** The raw API key is held
   strictly in ephemeral JavaScript module closure memory; it is never written to
@@ -357,6 +386,8 @@ selection, and optional model fallback.
   `SIGNED_OUT`, or a `403 invalid_llm_key` response.
 
 #### BYOK & Tiering environment variables
+
+The main ones; the full list is in [docs/configuration.md](docs/configuration.md).
 
 | Variable | Default | Purpose |
 | --- | --- | --- |

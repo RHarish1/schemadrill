@@ -1,7 +1,15 @@
 # SchemaDrill Architecture
 
-Status as of 2026-11-28 (v0.8.0). This describes the code in the repository; section 8 lists what is planned.
-See [roadmap.md](roadmap.md) for planned work and [changelog.md](changelog.md) for shipped features and bugs solved.
+Status as of 2026-11-29 (v0.8.0). This describes the code in the repository; section 9 lists what is planned.
+
+| For | See |
+| --- | --- |
+| Ingestion and embeddings in detail | [ingestion.md](ingestion.md) |
+| Endpoints and errors | [api-reference.md](api-reference.md) |
+| Settings | [configuration.md](configuration.md) |
+| Module by module | [modules.md](modules.md) |
+| Design rationale | [solution-design.md](solution-design.md) |
+| Planned work, and history | [roadmap.md](roadmap.md), [changelog.md](changelog.md) |
 
 ## 1. System context (shipped)
 
@@ -25,7 +33,7 @@ flowchart LR
     User -->|"Bearer JWT, optional X-LLM-Api-Key and X-DB-Url"| API
     API -->|"JWKS fetch / verify JWT"| NAuth
     API --> EMB
-    API -->|"vector search, EXPLAIN, SELECT"| NPG
+    API -->|"users, connections, embeddings,<br/>vector search, EXPLAIN, SELECT"| NPG
     API -->|"schema ingestion, EXPLAIN, SELECT"| UDB
     API -->|"check()"| Redis
     API -->|"structured SQL generation"| Gemini
@@ -70,6 +78,8 @@ sequenceDiagram
 ```
 
 On a user database, a change request returns a script that is never explained or executed.
+A question with fewer than two letters or digits is rejected before retrieval. The question is
+embedded on every request and its vector isn't stored with the table embeddings.
 
 ## 3. Pipeline stages (shipped)
 
@@ -87,7 +97,24 @@ flowchart LR
 
 On a demo dataset, a change statement or a table-less text reply also ends the request without a retry.
 
-## 4. Deployment and CI/CD (shipped)
+## 4. Ingestion (shipped)
+
+Table embeddings are created here, not while answering questions.
+
+```mermaid
+flowchart LR
+    subgraph Demo["Demo schemas: run by hand or in CI"]
+        CLI["python -m ingest.schema_ingest SCHEMA"] --> D1["table_ddl()"] --> E1["embed_passage()"] --> SE[("schema_embeddings")]
+    end
+    subgraph User["User databases: during the API request"]
+        REQ["POST /api/connections<br/>or reingest"] --> CHK["validate URL, host, role"] --> D2["table_ddl()<br/>from the user's DB"] --> E2["embed_passage()"] --> TSE[("tenant_schema_embeddings<br/>in SchemaDrill's DB")]
+    end
+```
+
+Rows for a user connection are committed together at the end. Schema changes are not detected
+automatically. Limits, failure behaviour and known problems: [ingestion.md](ingestion.md).
+
+## 5. Deployment and CI/CD (shipped)
 
 ```mermaid
 flowchart TD
@@ -101,7 +128,10 @@ flowchart TD
     B4 -->|fail| Stop([Deploy blocked])
 ```
 
-## 5. Data model (shipped)
+The two pipelines are independent: Cloud Build doesn't wait for GitHub Actions. Deployment doesn't
+run ingestion or SQL migrations.
+
+## 6. Data model (shipped)
 
 ```mermaid
 erDiagram
@@ -119,6 +149,7 @@ erDiagram
         text user_id PK
         text label
         text schema_name
+        timestamptz created_at
     }
     schema_embeddings {
         text schema_name PK
@@ -129,11 +160,16 @@ erDiagram
     tenant_connections {
         uuid id PK
         text user_id FK
+        text label
         text host
         text database
         text role_name
-        text ingest_status
+        text_array schemas
+        text ingest_status "running, ready, failed"
+        int table_count
+        timestamptz ingested_at
         timestamptz expires_at
+        timestamptz created_at
     }
     tenant_schema_embeddings {
         uuid connection_id PK
@@ -151,7 +187,7 @@ Database access uses two connections. The serving role (`schemadrill_readonly`) 
 retrieval and model-generated SQL, and has no access to user or connection tables. The
 control-plane connection reads and writes those tables.
 
-## 6. Architectural decisions (ADR log)
+## 7. Architectural decisions (ADR log)
 
 | # | Decision | Why | Trade-off / consequence |
 | --- | --- | --- | --- |
@@ -176,22 +212,29 @@ control-plane connection reads and writes those tables.
 | 19 | **Committed CodeQL Advanced Setup (`codeql.yml`) pinned to `v4.39.1`** (`actions`, `javascript-typescript`, `python`) | GitHub Default Setup (`dynamic`, `@v4`) deleted pre-cached `2.27.3`, hit `504` downloading `2.27.4`, and disabled UI reruns | Requires Default Setup disabled in repo settings; bump pinned tag periodically |
 | 20 | **Per-request bounded tuning parameters on `POST /query`** (`top_k` 1–10, `fk_expansion`, `max_retries` 0–3) mapped to a request-scoped `Settings` copy | Lets authenticated UI and API callers choose latency vs recall/recovery without mutating global config or changing `run_pipeline` contracts | `QueryRequest.max_retries` (0–3 retries) maps to `1 + max_retries` total attempts in `run_pipeline` |
 | 21 | **Upstash Redis (`rediss://`) via Secret Manager in Cloud Run; no remote Redis in GitHub Actions or local `.env` required** | Upstash scales to zero on a free tier over public TLS without a VPC connector; local Compose uses `redis:7-alpine` and CI uses `FakeRedis` + Compose | Requires `schemadrill-redis-url` secret in GCP Secret Manager before Cloud Build deploys |
-| 22 | **Browser memory-only secret isolation for BYOK (`apiKey` in JS module closure, non-sensitive preferences in `sessionStorage`)** | Mitigates CodeQL CWE-312 (`js/clear-text-storage-of-sensitive-data`) and prevents XSS web storage exfiltration of user LLM keys | Re-entering API key required after a full browser tab reload |
+| 22 | **Browser memory-only secret isolation for BYOK (`apiKey` in JS module closure, non-sensitive preferences in `sessionStorage`)** | Mitigates CodeQL CWE-312 (`js/clear-text-storage-of-sensitive-data`) and prevents XSS web storage exfiltration of user LLM keys | Re-entering API key required after a full browser tab reload. Database connection strings are not covered: they are kept in `sessionStorage` |
 | 23 | **Zero-dependency client-side PDF 1.4 export & CSV formula-injection guard (`frontend/src/utils/export.ts`)** | Produces multi-page PDF reports (question, SQL, metadata, paginated table up to 500 rows, auto portrait/landscape) and CWE-1236-safe CSV files in the browser with zero server CPU/egress or npm supply-chain risk | PDF uses standard Type1 `WinAnsiEncoding` fonts (`Helvetica`, `Courier`) and caps at 500 rows (full rows via CSV) |
+| 24 | **User-database ingestion runs inside the API request**, into a separate `tenant_schema_embeddings` table | The request already holds the credentials, and no job system is needed. A separate table keeps the serving role off tenant data | The user waits, up to a 60 s deadline and 200 tables; large schemas fail. Re-ingest rebuilds everything |
 
-## 7. Known gaps and risks (honest list)
+## 8. Known gaps and risks (honest list)
 
 - **Demo isolation is by dataset ACL, not data isolation.** All users share the same physical `chinook`, `ecommerce`, and other schemas. `user_datasets` only controls who may query which `schema_name`. That is acceptable for read-only demo data. User-owned data is queried on the user's own database.
 - The control-plane connection is an owner or writer role until a dedicated role (`schemadrill_app`) exists.
 - The SQL guard blocks functions by name (a denylist). Database privileges are the stronger boundary.
 - Demo queries have no statement timeout in the application code.
-- With the default `top_k` of 6, every table in each demo dataset (at most 6) is retrieved and authorized.
+- Ingestion has known problems: expired connections can't be re-ingested, failed ones count toward the limit, and exceeding the table limit gives a generic error. See [ingestion.md](ingestion.md#known-problems).
+- Demo schemas have no embeddings until each is ingested by hand. Rows for dropped demo tables are never removed.
+- Embeddings don't record which model produced them.
+- Leaving the Neon Auth issuer or audience unset skips that JWT check.
+- Logs include demo questions, and table names and similarity scores for demo and user databases.
+- The database-permission test fails whenever a database is reachable, so in practice it only checks the SQL text.
+- With the default `top_k` of 6, every table in each ingested demo dataset (at most 6) is retrieved and authorized.
 - The read-only check on user databases runs at inspect, ingest and re-ingest, not on each query, and does not cover every privilege.
 - The browser keeps database connection strings in `sessionStorage`. The LLM key is held in memory only.
 - Rate-limit fallback, concurrency limits and the model-list cache are per instance.
 - Duplicate commits from a rebase (e.g. `c88289a`/`a3870bc`) exist in history. Cosmetic only.
 
-## 8. Planned (not implemented)
+## 9. Planned (not implemented)
 
 See [roadmap.md](roadmap.md).
 

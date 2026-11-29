@@ -29,3 +29,9 @@ python -m evaluation.runner \
 
 BIRD runs are explicit rather than part of the normal push/PR job because the dataset,
 database setup, and Gemini credentials are external prerequisites.
+
+Live runs also need embeddings for each database schema. Run
+`python -m ingest.schema_ingest SCHEMA` for each one first; without it, retrieval finds no tables.
+The loader looks for `SPLIT.json` in the given folder, `data/` and `mini_dev/`, and for
+`mini_dev/SPLIT_mini.json`. It keeps each question's `evidence` in the record, but the pipeline
+doesn't send it to the model.

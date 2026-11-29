@@ -52,9 +52,11 @@ stores no database passwords or LLM keys.
 ### Phase 2: Connect your Neon database (connection string)
 User guide: [wiki/connect-neon.md](wiki/connect-neon.md).
 - [x] `/api/connections` endpoints: inspect, create, list, re-ingest, delete. Responses never include the password.
+- [ ] Fix known ingestion problems ([list](ingestion.md#known-problems)): re-ingesting an expired connection deletes it, stale-run detection uses the creation time, the table-limit error is generic, and failed connections use up the limit.
+- [ ] Ingest in the background, for schemas that don't fit in one request.
 - [x] Validation: TLS (`verify-full`), Neon hostnames only (SSRF protection), connect and statement timeouts.
 - [x] Role check: roles with write or administrative access are rejected, with read-only setup SQL. This replaces showing an access level and warning owners.
-- [ ] Schema introspection and embedding on connect, and manual re-ingest, are done. Drift detection is only a re-ingest hint after missing-table or missing-column errors, plus a 24-hour expiry.
+- [ ] Drift handling. Schema introspection and embedding on connect, and manual re-ingest, are done ([how](ingestion.md)). Today drift handling is only a re-ingest hint after missing-table or missing-column errors, plus a 24-hour expiry.
 - [x] Database dropdown backed by saved connections, with curated demos alongside.
 - [x] Cold starts: one connection retry, and a UI message that the database may be waking up.
 - [ ] A stored `needs_reconnect` health state. Today the UI offers **Reconnect** when credentials are missing or rejected.
@@ -90,6 +92,13 @@ script for review, and SchemaDrill never executes it.
 - [ ] Transactional load (`COPY` or batched), dry-run summary, explicit confirmation, rollback on error.
 - [ ] Re-introspect and re-embed after any schema change.
 
+### Maintenance (found while checking the documentation, 2026-11-29)
+- [ ] Ingest demo schemas automatically, and remove rows for dropped tables.
+- [ ] Forward `/api` in the Vite development proxy.
+- [ ] Make the database-permission test independent of `.env`, and fix it for a reachable database.
+- [ ] Rate limit `POST /api/connections/inspect`.
+- [ ] Remove the unused `RATE_LIMIT_REQUESTS` and `RATE_LIMIT_WINDOW_SECONDS` settings.
+
 ### Phase 6: Extensions (discussed ideas, not commitments)
 - [ ] Query history and saved queries.
 - [ ] Query explanations and optimization hints (using `EXPLAIN` output).
@@ -119,4 +128,5 @@ credential would be kept separate. Details in
 
 ## Suggested next steps
 
-Add a second LLM provider behind the existing interface, then CSV / Excel upload.
+Fix the known ingestion problems, add a second LLM provider behind the existing interface, then
+CSV / Excel upload.

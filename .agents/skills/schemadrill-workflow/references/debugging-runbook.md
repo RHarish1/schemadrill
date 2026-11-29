@@ -83,3 +83,25 @@ SchemaDrill, organized by **Symptom → Root Cause → Fix & Invariant**.
 
 - **Cloud Build context size (`ffe92c9`):** Keep `*.whl` in `.gcloudignore` so local offline wheel caches (`wheels/`) are never uploaded to Cloud Build; `Dockerfile` installs from `wheels/` when present and falls back to the PyTorch CPU index in Cloud Build.
 - **CodeQL Action version pinning (`88dacf0`):** Pin `.github/workflows/codeql.yml` (`v4.39.1`) instead of relying on dynamic Default Setup when upstream bundle releases (`2.27.4`) return `HTTP 504`.
+
+---
+
+## 9. Open Problems (found 2026-11-29, not fixed)
+
+Reproduced against a local PostgreSQL unless noted. User-facing detail is in
+[docs/ingestion.md](../../../../docs/ingestion.md#known-problems).
+
+- **Re-ingesting an expired connection returns 404 and deletes it.**
+  - **Root cause:** `reingest_connection()` calls the reaper, which deletes expired rows, before it
+    looks the connection up. Tests mock the service, so the order is never exercised.
+  - **Fix direction:** don't reap the requested connection, and test against real PostgreSQL.
+- **A running re-ingest can be marked `failed`.** The reaper compares `created_at`, not the start
+  of the run.
+- **Exceeding the table limit gives a generic 500.** `ingest_user_schemas()` raises `ValueError`,
+  which `_handle_connection_exception()` doesn't map.
+- **`test_schemadrill_readonly_denied_on_tenant_connections` fails when a database is reachable.**
+  It reads `DATABASE_URL` from `.env`. An owner role is allowed to read the table; as
+  `schemadrill_readonly`, the second `SELECT` raises `InFailedSqlTransaction`, because the first
+  error aborted the transaction. It passes only when no database is reachable.
+- **Sign-in features fail on the Vite development server** (read from the config): its proxy
+  doesn't forward `/api`.

@@ -1,5 +1,8 @@
 # SchemaDrill Implementation Notes
 
+> **Historical record.** It describes the early retry, pipeline, evaluation and guard work as it
+> happened. For current behaviour see [modules.md](modules.md) and [architecture.md](architecture.md).
+
 This document records the implementation decisions, problems encountered, and validation results from the retry-state, pipeline-stage, and SQL-evaluation work.
 
 ## Scope And Sequence
@@ -15,7 +18,7 @@ The first two slices were committed separately:
 - `54c1105` - `refactor: extract retry state and retrieval boundary`
 - `7b5a7f7` - `refactor: split pipeline into validated stages`
 
-The SQL evaluator changes are currently in the worktree with the tests described below.
+The SQL evaluator changes followed in `23349c7`.
 
 ## Initial Retry-Loop Finding
 
@@ -64,7 +67,7 @@ Typed internal signals distinguish retryable failures (`parse_error`, `dry_run_e
 
 ## Retrieval Abstraction
 
-`app/retrieval.py` defines a `RetrievalProvider` protocol and a configuration-selected provider registry. `Settings.retrieval_backend` selects the provider without branching in the pipeline; `pgvector` is the only registered backend.
+`app/retrieval.py` defines a `RetrievalProvider` protocol and a configuration-selected provider registry. `Settings.retrieval_backend` selects the provider for demo data; `pgvector` is the only registered backend. User connections always use `TenantPgVectorRetrievalProvider`.
 
 The embedding model remains configuration-selected through `Settings.embedding_model`; the embedding loader already consumes that setting directly. No ablation behavior was added.
 
@@ -104,7 +107,7 @@ This avoids the common incorrect `set(rows)` implementation, which loses duplica
 
 ## Validation
 
-The final local checks completed successfully:
+The checks at the end of that work completed successfully:
 
 - `17 passed`
 - Ruff: all checks passed
@@ -153,10 +156,10 @@ Normal CI runs unit/evaluator tests, Docker/pgvector infrastructure checks, and 
 
 `app/sql_guard.py` is deterministic and has no LLM, embedding, retrieval, or network dependency. It uses only the generated SQL, the PostgreSQL AST, the supplied allowed-table set, and `SQLGuardConfig`.
 
-The guard rejects multiple statements, every non-SELECT top-level statement (allowing `SELECT`, `UNION`, `INTERSECT`, and `EXCEPT`), and any nested mutation, DDL, locking, transaction, or command AST node anywhere in the tree (such as data-modifying CTEs `WITH d AS (DELETE ... RETURNING *) SELECT ...`, `SELECT ... INTO`, `FOR UPDATE`, `MERGE`, `TRUNCATE`, `COPY`, `CALL`, and `SET`). It extracts physical tables recursively through joins, subqueries, CTEs, nested CTEs, EXISTS, IN, and UNION nodes, while excluding CTE aliases themselves. It inspects AST function nodes against the documented PostgreSQL file, large-object, `dblink`, and `set_config` denylist, so blocked names in string literals do not trigger false positives.
+The guard rejects multiple statements, every non-SELECT top-level statement (allowing `SELECT`, `UNION`, `INTERSECT`, and `EXCEPT`), and any nested mutation, DDL, locking, transaction, or command AST node anywhere in the tree (such as data-modifying CTEs `WITH d AS (DELETE ... RETURNING *) SELECT ...`, `SELECT ... INTO`, `FOR UPDATE`, `MERGE`, `TRUNCATE`, `COPY`, `CALL`, and `SET`). Change scripts are handled separately, for user databases only (see [modules.md](modules.md#sql-guard)). It extracts physical tables recursively through joins, subqueries, CTEs, nested CTEs, EXISTS, IN, and UNION nodes, while excluding CTE aliases themselves. It inspects AST function nodes against a denylist: file and large-object access, `dblink`, `set_config`, sleep and backend control, and functions that run SQL or read tables named in a string, so blocked names in string literals do not trigger false positives.
 
 Safe statements receive an AST-based maximum LIMIT. Existing limits/fetch counts within policy are preserved; excessive or non-literal limits are rejected. Guard output is a Pydantic `SQLGuardResult` containing the transformed SQL, statement type, referenced tables, blocked functions, rejection reason, and limit-injected flag.
 
 The pipeline passes retrieved DDL tables as the default scope and accepts an explicit `allowed_tables` override. Internal rejection details remain available in the structured result, while user-facing authorization failures use `You do not have access to the requested data.` without revealing restricted object names.
 
-The adversarial suite in `tests/test_sql_guard.py` covers 35 cases across statement allowlisting, nested mutation/DDL/locking AST checks, multiple statements, nested authorization bypasses, blocked PostgreSQL capabilities, legitimate queries, literals, LIMIT policy, determinism, and end-to-end authorization-safe responses.
+The suite in `tests/test_sql_guard.py` (57 cases at v0.8.0) covers statement allowlisting, nested mutation/DDL/locking AST checks, multiple statements, nested authorization bypasses, blocked PostgreSQL capabilities, legitimate queries, literals, LIMIT policy, determinism, and end-to-end authorization-safe responses.

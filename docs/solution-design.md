@@ -1,184 +1,169 @@
-# Solution Design: How We Solve the Planned Problems
+# Solution Design
 
-Initial technical approach for each hard problem in the [roadmap](roadmap.md).
+What was designed, what was built, and what is still planned. Section numbers are stable because
+other documents refer to them. Each section says its status; checked against the code at v0.8.0.
 
-> **Architectural Decision (Phase 1 & Phase 2a):** SchemaDrill holds zero server-side secret storage (no KMS, no database secret columns). LLM API keys and Neon Postgres credentials are session-held in the client browser (`sessionStorage`) and transported per request over encrypted HTTPS headers (`X-LLM-Api-Key` and `X-DB-Url`). Credentials live only in the worker thread locals for the duration of the request and are rigorously sanitized from logs, traces, exception representations, and responses.
+| Section | Status |
+| --- | --- |
+| 1. Credentials | Shipped, with a different design |
+| 2. Tenant isolation | Shipped for user databases |
+| 3. Connecting safely | Shipped |
+| 4. Dead or expired credentials | Partly shipped |
+| 5. Multiple LLM providers | Interface and Gemini shipped |
+| 6. Ingestion and embeddings | Shipped, simpler than planned |
+| 7. CSV and PDF export | Shipped (details in 17) |
+| 8. CSV / Excel upload | Planned |
+| 9. Secrets out of plain env vars | Shipped |
+| 10. Control-plane grants | Partly shipped |
+| 11. Google sign-in and sessions | Shipped |
+| 12. Cost and abuse | Partly shipped |
+| 13 to 19 | Shipped decisions |
 
-## 1. Zero-Storage Credential Transport (Phase 1 BYOK & Phase 2a Connections)
+## 1. Credentials: nothing stored on the server (shipped)
 
-**Problem:** we must store user secrets and be able to decrypt them later, but a database leak
-must not expose them.
+**Problem:** SchemaDrill needs a user's database password and LLM key to do its work, but a leak of
+its own database must not expose them.
 
-**Approach: envelope encryption.**
-1. Create a Cloud KMS key (the key-encryption key, KEK). It never leaves KMS.
-2. For each secret, generate a random data key (DEK) and encrypt the secret with AES-256-GCM.
-3. Ask KMS to encrypt the DEK. Store `ciphertext`, `nonce`, and `encrypted_dek` in the table.
-4. To use a secret: KMS-decrypt the DEK, decrypt the secret in memory, use it, and discard it.
+**Decision:** Don't store them. The browser holds them and sends them with each request, in
+`X-DB-Url` and `X-LLM-Api-Key`. The server keeps them in request-scoped memory only.
 
-```text
-llm_keys(id, user_id, provider, label, last4, ciphertext, nonce, encrypted_dek,
-         status, created_at, last_checked_at)
-connections(id, user_id, label, host, database, role_name, access_level,
-            ciphertext, nonce, encrypted_dek, status, created_at, last_checked_at)
-```
-
-- Bind `user_id` and the row id as AES-GCM associated data, so a ciphertext copied to another
-  row or user fails to decrypt.
-- Put it behind one `SecretStore` interface (`put`, `get`, `delete`). Local dev uses a
-  fake key from an env var, so tests don't need KMS.
-- **Logs:** add a logging filter that redacts `postgres://user:pass@`, `sk-...`, `AIza...`
-  patterns, and never put secrets in exceptions. Add a test that fails if a secret appears in
-  captured logs.
-- Lower-effort alternative if KMS feels heavy: a single master key in Secret Manager used with
-  AES-GCM. Weaker, but a reasonable first step behind the same interface.
-
-## 2. Real tenant isolation
-
-**Problem today:** all users share the same schemas, and `schema_embeddings` has no owner.
-
-**Approach:**
-- Add `connection_id` to `schema_embeddings` (primary key becomes
-  `(connection_id, schema_name, table_name)`) and filter every retrieval query on it.
-- Resolve the connection in one place: `get_connection(user_id, connection_id)` checks
-  ownership and raises 404 if it isn't the user's (404, not 403, so ids can't be probed).
-- Never accept a raw connection string or a `schema_name` from the request. The client sends
-  only `connection_id` and the question.
-- Keep curated demos as a special shared, read-only `connection_id` that every user may query.
-- **Test:** create two users and two connections, then assert user A cannot retrieve embeddings,
-  run queries on, or see the status of user B's connection. Make this an explicit CI test.
-
-## 3. Connecting to a user's database safely
-
-**SSRF (user supplies the host):**
-- Parse the URL with a real parser (not regex). Require `sslmode=require` or stricter.
-- Allow only hosts ending in `.neon.tech` (verify the current Neon domain list).
-- Resolve the hostname and reject private, loopback, and link-local IPs (including after
-  DNS). Connect to the resolved IP only if you pin it, otherwise re-check after connecting.
-- Short `connect_timeout` (about 10 s) and `statement_timeout` (about 15 s).
-- Strip or reject unusual parameters (`options`, `host=` overrides, multiple hosts).
-
-**Detecting access level on connect:** run read-only checks, not writes.
-```sql
-SELECT rolsuper, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname = current_user;
-SELECT has_schema_privilege(current_user, 'public', 'CREATE');
-SELECT count(*) FROM information_schema.table_privileges
- WHERE grantee = current_user AND privilege_type IN ('INSERT','UPDATE','DELETE');
-```
-Classify as `read_only`, `writer`, or `owner`. Also check `pg_has_role(current_user,
-table_owner, 'USAGE')` for owned tables if the role owns objects.
-
-**Owner strings:** warn and recommend the read-only role. Default to not storing owner-level
-strings for query use. Offer an optional one-time "create a safe read-only role for me" step
-that uses the owner string in memory only, then asks the user to paste the new read-only string.
-
-**Query-time protection (keep and extend what exists):**
-open the transaction as read-only, set `statement_timeout`, `idle_in_transaction_session_timeout`,
-and `search_path`, run the existing AST guard, then keep the existing row cap.
-
-**Connection pooling:** do not keep one global pool per tenant forever. Use a small bounded
-cache (for example LRU of 20 pools, 1 to 2 connections each, idle eviction after a few
-minutes) because Cloud Run has limited memory and Neon limits connections.
-
-**Scale-to-zero wake-up:** catch connection timeout or "starting up" errors on first
-connect, retry up to 3 times with backoff (1 s, 2 s, 4 s), and have the API return a
-distinct `database_waking` status so the UI shows "Waking up your database...".
-
-## 4. Dead or expired credentials
-
-**Connections.** On any failure, classify using the Postgres error (SQLSTATE) rather than text:
-
-| Signal | Status | UI message |
+| | LLM key | Database connection string |
 | --- | --- | --- |
-| `28P01` / `28000` (auth failed) | `needs_reconnect` | "Password changed or role removed. Paste a new string." |
-| `3D000` (database does not exist) | `needs_reconnect` | "That database no longer exists." |
-| DNS failure / host not found | `needs_reconnect` | "Project or branch not found." |
-| Timeout / `57P03` (starting up) | `waking` (transient) | "Waking your database..." then retry |
-| `53300` (too many connections) | `degraded` (transient) | "Database is busy. Try again." |
+| In the browser | JavaScript memory only, lost on reload | Memory **and `sessionStorage`**, including the password |
+| On the server | Request memory | Request memory |
+| Stored in the database | Nothing | Label, host, database, role, schemas, status |
 
-A status change affects only that connection. Add a lightweight "check connection" button and
-a check at app load, not a background job (keeps cost at zero).
+- Both are wrapped in `SecretStr`. `sanitize_log_detail()` redacts the active values and known
+  patterns from log details, with tests.
+- **Trade-off:** users paste credentials again in each new tab, and after a reload for the LLM key.
+  The connection string in `sessionStorage` is readable by any script on the page, so the read-only
+  role is what limits the damage.
+- **Alternative rejected:** encrypting secrets with Cloud KMS envelope encryption, behind a
+  `SecretStore` interface, in `llm_keys` and `connections` tables. This was the original plan. It
+  makes the server a custodian of secrets and adds cost and key management, which a free project
+  doesn't need. None of it was built.
 
-**LLM keys.** Map provider errors to states the same way. The exact exception types and HTTP
-codes differ by SDK, so put this in one adapter per provider:
+## 2. Tenant isolation (shipped for user databases)
 
-| Signal | Status | Behavior |
+**Problem:** users must not see or query each other's databases, schemas or embeddings.
+
+**As built:**
+- `tenant_schema_embeddings` is separate from the demo table `schema_embeddings`, and is keyed on
+  `(connection_id, schema_name, table_name)`. The original plan added `connection_id` to
+  `schema_embeddings`; a separate table keeps the serving role away from tenant data entirely.
+- Every retrieval filters on `connection_id`, `user_id` and schema.
+- `get_connection()` requires the caller's `user_id` and returns 404 for anyone else's connection,
+  so IDs can't be probed.
+- The request names a connection and a schema. The schema must be one ingested for that connection.
+- The connection string does come from the client, but its host, database and role must match the
+  stored connection.
+- Vector search on tenant data is an exact scan, so results can't be lost to other tenants' rows in
+  a shared approximate index.
+
+**Not isolated:** demo schemas are shared by everyone. `user_datasets` controls who may query which
+one. That is acceptable for read-only demo data.
+
+**Tests:** ownership and permission tests use mocks; the database-permission test falls back to
+checking the SQL text when no database is available. There is no CI test with two real users.
+
+## 3. Connecting to a user's database safely (shipped)
+
+**URL and SSRF checks** (`app/connections/validate.py`):
+- Parsed with `urlparse`. Only `postgres`/`postgresql`, only hosts ending in an allowed suffix
+  (`.neon.tech`), only port 5432, no IP literals, and only the `sslmode` and `channel_binding`
+  options.
+- Every resolved IPv4 and IPv6 address must be public. One is pinned through `hostaddr`, preferring
+  IPv4, while `host` keeps the name for TLS. DNS is checked again just before connecting.
+- Always `sslmode=verify-full`, with an explicit CA bundle.
+
+**Role check:** `verify_readonly_role()` rejects superusers, `CREATEDB` and `CREATEROLE` roles,
+direct members of `neon_superuser`, `pg_write_all_data` or `pg_database_owner`, owners of tables in
+the selected schemas, and roles with `INSERT`, `UPDATE`, `DELETE` or `TRUNCATE` there. The error
+includes SQL to create a suitable role.
+- It runs at inspect (role attributes and membership only, because no schemas are selected yet),
+  create and re-ingest, **not on each query**.
+- It doesn't cover column-level grants, functions, sequences or schema `CREATE`.
+- The original plan classified roles and warned owners. Rejecting them is simpler and safer.
+
+**Query-time protection:** AST guard, read-only transaction, statement and idle timeouts, row,
+result and cell caps, and 2 concurrent queries per user.
+
+**Connections:** one new connection per operation, no tenant pools. This avoids keeping credentials
+alive in memory, at the cost of connection time. A pool cache was planned and not built.
+
+**Cold starts:** one retry after a second. The planned three-step backoff and `database_waking`
+status were not built.
+
+## 4. Dead or expired credentials (partly shipped)
+
+**As built:** errors are mapped when they happen, and nothing is stored.
+
+| Cause | Response | What the UI offers |
 | --- | --- | --- |
-| 401 / 403 | `invalid` | Stop using it, ask the user to replace it |
-| 429 (rate limit) | `rate_limited` | Backoff and retry, then fall back |
-| 402 / quota or billing error | `out_of_quota` | Pause the key, tell the user which one |
-| 5xx / timeout | `degraded` | Retry, then fall back |
+| Login failed, or role not read-only | `403 db_credentials_rejected` | Drops the string, asks for a new one |
+| String for another database | `403 connection_mismatch` | Reconnect |
+| String missing in this tab | `403 db_credentials_required` | Reconnect |
+| Host not found or unreachable | `503 user_db_unreachable` | Retry |
+| Timeout | `504 user_db_timeout` | Retry |
+| Connection expired | `409 schema_stale` | Re-ingest, which **currently fails**; see below |
+| Gemini rejected the key | `403 invalid_llm_key` | Drops the key, opens settings |
+| Gemini quota | `429` | Wait, or change model or key |
+| Gemini unavailable | `503` after retries and fallback | Try again later |
 
-**Fallback:** try the user's keys in their saved order. Stop at the first success, and record
-which key was used. If all fail, return the per-key reasons.
+- Database failures are recognized from error text ("timeout", "password authentication failed",
+  "role"), not from SQLSTATE codes as first planned. Other text is reported as unreachable.
+- **Known problem:** re-ingesting an expired connection deletes it and returns 404
+  ([details](ingestion.md#known-problems)).
 
-**Retry without retyping:** store the failed question and its context in `query_history` with
-status `failed_key_error`. The UI shows a Retry button that re-submits the saved question
-(not new input) after the user fixes the key.
+**Not built:** stored health states such as `needs_reconnect`, a "check connection" button,
+fallback across several saved keys, and saving failed questions for retry.
 
-## 5. Multi-provider LLM support
+## 5. Multiple LLM providers (interface and Gemini shipped)
 
-**Problem:** the pipeline is tied to Gemini through Instructor in `app/llm_client.py`.
+**As built** (`app/providers/`):
+- The `LLMProvider` protocol has `validate_key`, `list_models` and `generate`. `GeminiProvider` uses
+  Instructor to return a validated `SqlResponse`.
+- Credentials are passed per request, and `ModelRoutingState` carries the model, fallback, call
+  budget and deadline. Nothing is put in global settings.
+- `anthropic` and `openai` are registered names that raise `ProviderUnavailableError`.
 
-**Approach:** introduce one interface and keep the pipeline unaware of providers.
-```python
-class LLMProvider(Protocol):
-    def generate_sql(self, messages, model: str, api_key: str) -> SqlResponse: ...
-    def count_tokens(self, messages, model: str, api_key: str) -> int: ...
-    def validate_key(self, api_key: str) -> KeyStatus: ...
-```
-- Implement `GeminiProvider` first (move existing code), then Anthropic and OpenAI.
-  Instructor supports all three, so structured `SqlResponse` output can stay the same.
-- Add an `OpenAICompatibleProvider(base_url)` that also covers OpenRouter, Groq, Mistral, and
-  similar services with one implementation.
-- Pass `provider`, `model`, `api_key` into `run_pipeline` as a request-scoped object
-  (`LLMCredentials`), not through global `Settings`. The existing retry state does not change.
-- Treat prompts as the one place where models differ: add a regression run per provider using
-  the existing Chinook evaluation harness, so you can compare accuracy per model.
-- Rate limiting key changes from `user:{id}` to `(user_id, key_id)` so one exhausted key does
-  not block the others.
+**Planned:** Anthropic, OpenAI and an OpenAI-compatible provider, with an accuracy run per provider.
 
-## 6. Schema introspection and embeddings for a user's database
+**Before adding one:** `app/pipeline.py` records the provider name as "Google Gemini", error
+messages mention Gemini, and the frontend's provider type allows only `gemini`.
 
-**Approach:** reuse `ingest/schema_ingest.py`, parameterized by connection.
-1. Read `information_schema` and `pg_catalog` for tables, columns, types, primary and
-   foreign keys, and (optionally) column comments. Skip system schemas.
-2. Render one DDL block per table, as today, then embed with the existing model.
-3. Upsert into `schema_embeddings` with `connection_id`.
-4. **Only structure is embedded and sent to the LLM, not row data.** Say so in the UI, since
-   the user's schema (table and column names) still goes to the LLM provider they chose.
-5. **Large schemas:** cap tables per connection (for example 500), let the user choose which
-   schemas to include, and embed in batches. Retrieval already uses top-k, so prompt size
-   stays bounded.
-6. **Drift:** store a hash of the introspected schema. On "Re-sync" or on a failed query
-   (missing table/column errors), compare hashes and re-embed only changed tables.
-7. Run ingestion as a background task or Cloud Run job for big schemas, with a
-   `status: indexing` state shown to the user.
+## 6. Schema ingestion and embeddings (shipped, simpler than planned)
 
-## 7. CSV and PDF export
+Full description, limits and known problems: **[ingestion.md](ingestion.md)**.
 
-**CSV:** already exists client-side. Fix two things:
-- **Formula injection:** prefix cells starting with `=`, `+`, `-`, `@`, tab, or CR with `'`.
-- **Size:** currently exports whatever is in the browser. The server already caps rows
-  (`max_result_rows`), so state that cap in the UI.
+| Topic | Planned | Built | Why |
+| --- | --- | --- | --- |
+| Code | Reuse `ingest/schema_ingest.py` | Separate `app/connections/ingest.py`; shared `table_ddl()` and `embed_passage()` | Needs deadlines, caps and two databases |
+| Storage | `connection_id` on `schema_embeddings` | Separate `tenant_schema_embeddings` | Keeps the serving role off tenant data |
+| When | Background job with an `indexing` state | During the request, with a 60 s deadline | No job system. The request already holds the credentials |
+| Table limit | For example 500 | 200 | Must finish within the deadline |
+| Drift | Hash the schema, re-embed only changes | Full rebuild on re-ingest, 24-hour expiry, and a hint after missing-table or missing-column errors | Simpler |
+| Batching | Embed in batches | One table at a time | Not needed at this size |
+| Contents | Primary keys and optional comments too | Columns, types, `NOT NULL` and foreign keys | Not built |
 
-**PDF:** two options.
+- Only structure is embedded and sent to the model, never rows. The connections dialog says the
+  structure is stored and that schema text goes to the LLM.
+- **Trade-off of running in the request:** a slow or large schema fails outright, and the user
+  waits. The background job remains the fix if larger schemas are needed.
 
-| Option | Pros | Cons |
-| --- | --- | --- |
-| Client-side (jsPDF + autotable) | No server load, no new backend dependency | Large tables are slow, fonts and layout are basic |
-| Server-side (ReportLab or WeasyPrint) | Consistent output, can include question and SQL | Heavier image, uses Cloud Run CPU |
+## 7. CSV and PDF export (shipped in v0.7.0)
 
-Start client-side (cheapest, fits a free project). Include the question, generated SQL,
-timestamp, and a table capped to a sensible number of rows with a "truncated" note.
+Both run in the browser. The PDF is generated without a library, instead of the jsPDF option first
+considered. Decision and alternatives: section 17.
 
-## 8. CSV / Excel upload (write path)
+## 8. CSV / Excel upload (planned)
 
 **Safety principles:** the LLM never writes. Writes use a separate credential and are explicit,
 previewed, and confirmed.
 
 **Flow:**
-1. Check the saved role can write (from the access detection above). If not, explain how to add
-   a writer role (SQL shown in the wiki).
+1. Ask for a separate writer credential. Today's role check rejects every role that can write, so
+   uploads need their own check. Explain how to add a writer role.
 2. Upload with a size limit (for example 10 MB) and row limit. Parse with `pandas` or the
    `csv` module for CSV and `openpyxl` for XLSX (`read_only=True`, `data_only=True`; ignore
    macros and external links).
@@ -197,31 +182,29 @@ previewed, and confirmed.
 **Excel "merge" idea:** treat each sheet as its own table at first. Merging or joining sheets
 is a later step, and can be done by letting the user ask questions across the uploaded tables.
 
-## 9. Moving existing secrets out of plain env vars
+## 9. Moving secrets out of plain env vars (shipped)
 
-`cloudbuild.yaml` currently reads `DATABASE_URL` and `GEMINI_API_KEY` from the Cloud Run
-service's plain env values.
-- Create the secrets in Secret Manager, then mount them in Cloud Run with `--set-secrets`.
-- Grant the Cloud Build and Cloud Run service accounts `secretmanager.secretAccessor`.
-- Use Cloud Build `availableSecrets` / `secretEnv` for the evaluation step instead of
-  describing the service and parsing JSON.
-- After BYOK ships, the server Gemini key is only needed for the CI evaluation gate.
+- `cloudbuild.yaml` mounts `DATABASE_URL`, `INGEST_DATABASE_URL`, `GEMINI_API_KEY` and `REDIS_URL`
+  on Cloud Run from Secret Manager, with `--update-secrets`.
+- The evaluation step reads `DATABASE_URL` and `GEMINI_API_KEY` through `availableSecrets`.
+- The Cloud Build and Cloud Run service accounts need `secretmanager.secretAccessor`.
+- The server Gemini key is used by the free tier as well as the deploy evaluation.
 
-## 10. Fixing the control-plane write grants
+## 10. Control-plane grants (partly shipped)
 
-Current state: `schemadrill_readonly` has no access to `users` or `user_datasets`, because it runs
-model-generated SQL. `tenant.py` reads and writes them through the control-plane connection. The
-separate role below is still planned.
-- Create a `schemadrill_app` role for control-plane tables (`users`, `connections`,
-  `llm_keys`, `query_history`) and use it only in `tenant.py` and the new connection code.
-- Leave `schemadrill_readonly` with `SELECT` on the demo schemas and `schema_embeddings` only.
-- Move the schema creation out of the request path into a migration step (for example a
-  small `scripts/migrate.py` run at deploy time) so serving roles don't need DDL rights.
+**Shipped:** `schemadrill_readonly`, which runs model-generated SQL, has no access to `users`,
+`user_datasets`, `tenant_connections` or `tenant_schema_embeddings`. The app reads and writes them
+through the control-plane connection.
+
+**Planned:**
+- A `schemadrill_app` role for those tables. Today the control plane uses an owner role.
+- A migration step. Today `tenant.py` runs the table scripts on first use and loads demo tables for
+  each new user, so the control-plane role needs DDL rights.
 
 ## 11. Handling the Google and Neon identity split and session lifecycle (shipped in v0.2.0)
 
 Google sign-in (Neon Auth on **your** project) and the user's own Neon account are unrelated
-identities. Do not try to match them. The link is just rows in `connections` owned by your
+identities. Do not try to match them. The link is just rows in `tenant_connections` owned by your
 `user_id` (the JWT `sub`). A user with several Google accounts has separate workspaces, which
 is acceptable.
 
@@ -258,24 +241,20 @@ is acceptable.
      users whose cookie session is still valid); storing drafts in `localStorage` (rejected:
      `sessionStorage` scopes drafts to the tab and clears cleanly on sign-out or tab close).
 
-## 12. Cost and abuse (free project)
+## 12. Cost and abuse (partly shipped)
 
-- Keep Cloud Run `min=0` and a max-instances cap.
-- Per-user rate limits already exist. Add per-user caps on stored connections (for example 5),
-  stored keys (for example 5), upload size, and daily query count.
-- BYOK removes LLM cost. The remaining costs are Cloud Run, your control-plane DB, and the
-  embedding model CPU time. Set a billing alert.
+| Control | Status |
+| --- | --- |
+| Free-tier hourly, daily and global limits, failing closed | Shipped |
+| BYOK, key-validation and connection-change rate limits | Shipped |
+| Connections per user (3), tables per connection (200) | Shipped |
+| Query deadline, provider call cap, concurrency caps | Shipped |
+| Cloud Run `min=0` with a maximum instance count | Set when deploying by hand (README). `cloudbuild.yaml` doesn't set it |
+| Rate limit on `inspect` | Not built |
+| Upload size limits, usage metering | Planned |
 
-## Recommended implementation order for the first slice
-
-1. `SecretStore` interface plus encryption, with tests (no feature depends on cutting corners here).
-2. `LLMProvider` interface, move Gemini behind it, pass credentials per request.
-3. `llm_keys` table and API, with validation and error-state mapping.
-4. `connections` table, safe connect and access detection, tenant-scoped embeddings.
-5. Run the pipeline against a connection, then the dropdown, then exports, then uploads.
-
-Each step is independently testable and shippable, and steps 1 to 3 already remove your Gemini
-bill without needing user databases.
+BYOK moves LLM cost to the user. The remaining costs are the free tier, Cloud Run, the control-plane
+database and embedding CPU time. Set a billing alert.
 
 ## 13. CI static analysis: CodeQL Advanced Setup vs Default Setup (shipped in v0.2.2)
 
@@ -296,11 +275,11 @@ bill without needing user databases.
 - **Decision:** Expose optional bounded tuning parameters on `QueryRequest` (`top_k: int = 6`
   with `1 <= top_k <= 10`, `fk_expansion: bool = False`, and `max_retries: int = 1` with
   `0 <= max_retries <= 3`) and surface them in the authenticated frontend UI (`top_k` dropdown
-  `1..5` with tradeoff tooltip, `max_retries` dropdown `0..3`, and `fk_expansion` switch).
+  `1..10` with tradeoff tooltip, `max_retries` dropdown `0..3`, and `fk_expansion` switch).
   In `POST /query`, these map to a request-scoped `Settings` copy (`model_copy(update=...)`)
   where `effective_attempt_budget = 1 + payload.max_retries` and `disable_self_correction =
-  (payload.max_retries == 0)`, and the request timeout scales with
-  `provider_timeout_seconds * effective_attempt_budget`.
+  (payload.max_retries == 0)`. The whole request is bounded by `QUERY_DEADLINE_SECONDS`. On the free
+  tier, `max_retries` is first capped at `FREE_TIER_MAX_RETRIES`.
 - **Why:** Users querying simple tables can trade down to `top_k=1..2`, `fk_expansion=false`, and
   `max_retries=0` for lower latency and token usage, while complex multi-table analytical queries
   can opt into higher `top_k`, one-hop FK expansion, and up to 3 self-correction retries.
@@ -345,7 +324,8 @@ bill without needing user databases.
 
 - **Decision:** Implement Phase 1 BYOK with browser-held keys (ephemeral JavaScript module memory only for secrets, with non-sensitive model preferences in `sessionStorage` to mitigate CWE-312 cleartext storage alerts), per-request `SecretStr` transport via `X-LLM-Api-Key` / `X-LLM-Provider` headers, an `LLMProvider` abstraction (`app/providers/`), strict free-tier vs BYOK rate-limiting, `POST /api/llm/validate` with HMAC-SHA256 fingerprinted model caching, `invalid_key` (`403 invalid_llm_key`) vs `401` session-expiry separation, and sticky model fallback under a monotonic `QUERY_DEADLINE_SECONDS` and `MAX_TOTAL_PROVIDER_CALLS` cap.
 - **Why:** Users can bring their own Gemini quota and pick models immediately without requiring KMS, encrypted DB columns, or key custody on the server, while the server's free-tier key stays protected by fail-closed hourly/daily/global caps and an in-memory fallback limiter when Redis is unset. Ephemeral closure memory prevents client-side secrets from being exposed to web storage extraction (CWE-312 / CWE-315 / CWE-359).
-- **Security statement:** Keys are never stored on the server, never logged, never persisted to browser web storage (`sessionStorage` / `localStorage`), and never placed in `RetryState`, `InternalTrace`, or public traces; they transit server memory per request only.
+- **Security statement:** Keys are never stored on the server, are redacted from logs, are never persisted to browser web storage (`sessionStorage` / `localStorage`), and are never placed in `RetryState`, `InternalTrace`, or public traces; they transit server memory per request only.
+- **Difference from database credentials:** this applies to LLM keys only. Connection strings are kept in `sessionStorage` (section 1).
 
 ## 17. Client-side PDF 1.4 export and CSV formula-injection hardening (shipped in v0.7.0)
 

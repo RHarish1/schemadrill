@@ -36,7 +36,7 @@ Querying your own database also requires your own Gemini API key (BYOK) by defau
   could read it. Use a dedicated read-only role so that a leaked string has limited power.
 - Signing out clears the stored connection strings. In a new tab or session, you may need to
   paste the string again (**Reconnect**).
-- Server logs can include the database hostname. SchemaDrill is designed to redact connection
+- Server logs can include the database hostname and table names. SchemaDrill is designed to redact connection
   strings and passwords from logs.
 
 ## Step 1: Create a read-only role
@@ -78,7 +78,9 @@ SchemaDrill always connects with `sslmode=verify-full`, even if the string says 
 ## Step 3: Connect it in SchemaDrill
 
 1. Open **Neon Database Connections**, paste the string and click **Inspect schemas**.
-2. Select the schemas to include and click **Connect & Ingest**.
+2. Select the schemas to include and click **Connect & Ingest**. This reads your table definitions
+   and creates one embedding per table while you wait, for up to a minute. Views are not included,
+   so the table count can be lower than the one shown when inspecting.
 3. Your database appears in the dataset picker.
 
 SchemaDrill checks the role when you inspect, connect or re-ingest. It looks for superuser,
@@ -94,19 +96,26 @@ does not run it.
 
 | Limit | Default |
 | --- | --- |
-| Connections per user | 3 |
-| Tables per connection | 200 |
+| Connections per user | 3, including failed ones. Disconnect a failed one to free its place |
+| Tables per connection | 200. Above this, connecting fails with a general error |
+| Time to read the schemas | 60 seconds |
+| Connect, re-ingest and disconnect requests | 10 per minute |
+| Queries at once | 2 |
 | Rows per result | 1000 |
 | Result size / single value | 1 MiB / 64 KiB |
 | Query time | 15 seconds |
 
-Table definitions include foreign keys between tables your role can read, which helps the model
+Schema names must use only letters, digits and underscores to be queried, and can't start with a
+digit. Table definitions include foreign keys between tables your role can read, which helps the model
 join tables. If you connected before foreign keys were supported, **Re-ingest** the connection.
 
 ## How long the connection is kept
 
-- A connection record expires **24 hours** after you connect or re-ingest it. After that you
-  can't query it until you re-ingest it, which starts a new 24 hours.
+- A connection record expires **24 hours** after you connect or re-ingest it. Re-ingesting
+  **before** it expires starts a new 24 hours.
+- **After it expires, connect the database again as a new connection.** The app may still offer
+  **Re-ingest** or **Reconnect & Re-ingest**, but for an expired connection this currently removes
+  the record and shows "Connection not found".
 - Expired records and their table definitions are deleted the next time SchemaDrill runs its
   cleanup (at server start, or when connections are listed, added or re-ingested). Deletion may
   happen some time after the 24 hours.
@@ -114,7 +123,8 @@ join tables. If you connected before foreign keys were supported, **Re-ingest** 
   removes the string from the current browser tab.
 - A connection stops working if you reset the role password, delete the role, project, branch
   or database, or Neon suspends the project. Paste a current string to reconnect.
-- If you change your tables, **Re-ingest** the connection.
+- If you change your tables, **Re-ingest** the connection. Changes aren't detected automatically.
+- If a re-ingest fails, you can't query the connection until one succeeds.
 - Neon free-tier databases sleep when idle. The first query may take a few seconds while the
   database wakes up, and it uses your compute hours.
 

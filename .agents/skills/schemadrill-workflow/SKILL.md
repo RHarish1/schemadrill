@@ -64,6 +64,12 @@ Update affected docs in the same commit as the code change:
   and add newly discovered phase work.
 - [docs/solution-design.md](../../../docs/solution-design.md) — keep design
   details and SQL/client flows aligned with the implementation.
+- [docs/ingestion.md](../../../docs/ingestion.md) — update when ingestion, embeddings,
+  connection lifetime, or retrieval change, including its known problems.
+- [docs/api-reference.md](../../../docs/api-reference.md) — update when an endpoint,
+  header, field, error code, or limit changes.
+- [docs/configuration.md](../../../docs/configuration.md) — update when a setting in
+  `app/config.py` is added, removed, or changes default.
 - [docs/modules.md](../../../docs/modules.md) — update runtime, pipeline, or
   CI/workflow inventory when modules or contracts change.
 
@@ -75,7 +81,9 @@ Run the checks relevant to your change before committing:
 # Backend lint, formatting, and unit tests
 .venv/bin/ruff check .
 .venv/bin/black --check .
-.venv/bin/pytest -q
+# One test uses DATABASE_URL from .env; point it at an unreachable host
+# so the suite never touches a real database.
+DATABASE_URL=postgresql://schemadrill_readonly:x@localhost:1/none .venv/bin/pytest -q
 
 # Frontend production bundle (when frontend/ changes)
 npm --prefix frontend run build

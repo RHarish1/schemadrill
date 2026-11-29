@@ -1,99 +1,160 @@
 # Module Reference
 
-This is the module-level map for SchemaDrill. The rendered architecture diagram is in the [README](../README.md#architecture). The request path is:
+What each module does, checked at v0.8.0. For system diagrams and decisions see
+[architecture.md](architecture.md); for endpoints see [api-reference.md](api-reference.md); for
+settings see [configuration.md](configuration.md).
+
+## Call paths
 
 ```text
-app.main
-  -> app.pipeline
-      -> app.retrieval -> app.embedding -> app.db
-      -> app.prompting -> app.llm_client
-      -> app.sql_guard -> app.executor -> app.db
+Question        app.main -> app.pipeline
+                  -> app.retrieval -> app.embedding, app.db or the control-plane DB
+                  -> app.prompting -> app.llm_client -> app.providers
+                  -> app.sql_guard -> app.executor -> app.db or app.connections.validate
+
+Connect a DB    app.main -> app.connections.service
+                  -> app.connections.validate      (URL, SSRF, TLS, role checks)
+                  -> app.connections.ingest -> app.schema, app.embedding
+
+Demo ingestion  ingest.schema_ingest -> app.schema, app.embedding
+
+Evaluation      evaluation.runner -> eval.run_benchmark -> app.pipeline, eval.evaluator
+                evaluation.run_benchmark -> evaluation.benchmark -> app.pipeline, eval.evaluator
+                eval.evaluator -> eval.result_compare, app.sql_judge
 ```
 
-Evaluation is deliberately separate from serving:
+## HTTP, configuration and contracts
 
-```text
-evaluation.runner
-  -> eval.run_benchmark
-      -> app.pipeline
-      -> eval.evaluator
-          -> eval.result_compare
-          -> app.sql_judge
-```
+| Module | Responsibility | Notes |
+| --- | --- | --- |
+| `app/main.py` | FastAPI app: endpoints, tiers, rate limits, concurrency, deadline, error mapping | Startup preloads the embedding model and runs the reaper. Unhandled errors become a generic 500 |
+| `app/config.py` | `Settings`, `get_settings()`, request-scoped secrets | Chooses the control-plane URL. Holds the request ID, active LLM key and DB URL in context variables so logs can redact them |
+| `app/models.py` | Pydantic contracts: requests, responses, `SqlResponse`, `RetryState`, `DDLBlock`, guard models | No I/O |
+| `app/auth.py` | Neon Auth JWT verification | EdDSA and RS256 only; issuer and audience checked when configured |
+| `app/tenant.py` | User provisioning and dataset access | Creates control-plane tables once per process, loads demo tables for new users. **Does not create embeddings** |
+| `app/reliability.py` | Rate limiters, provider error classification, backoff, log sanitizing | `sanitize_log_detail()` redacts keys and connection strings |
+| `app/trace.py` | Internal telemetry and the sanitized public trace | Public stage details use an allowlist |
+| `app/instrumentation.py` | Timing spans for benchmarks | Not used by the API |
 
-## Runtime Modules
+## Query pipeline
 
-| Module | Responsibility | Main contract | Side effects |
-| --- | --- | --- | --- |
-| `app/main.py` | FastAPI application and HTTP boundary | `POST /query` accepts `QueryRequest` (`question`, `db`, optional `top_k`, `fk_expansion`, `max_retries`), returns `QueryResult`; `GET /api/me` returns `AuthenticatedUser` | Converts uncaught request errors to HTTP 500; closes the DB pool on shutdown |
-| `app/config.py` | Environment-backed configuration | `Settings`, `get_settings()` | Loads `.env`; configures logging once through an LRU cache |
-| `app/models.py` | Pydantic request, response, DDL, retry, and exception contracts | `AuthenticatedUser`, `QueryRequest`, `QueryResult`, `SqlResponse`, `RetryState`, `DDLBlock` | Validation only; no I/O |
-| `app/pipeline.py` | Ordered query workflow and retry orchestration | `PipelineStage: RetryState -> RetryState`; `run_pipeline()` | Calls retrieval, Gemini, PostgreSQL `EXPLAIN`, and execution; retains only latest retry SQL/error |
-| `app/prompting.py` | Stateless Gemini prompt construction | `build_messages()`, `messages_for_retry()` | Logs the exact generated prompt; does not accumulate prior messages |
-| `app/llm_client.py` | Structured Gemini generation | `generate()` | Network calls to Gemini; validates output as `SqlResponse` through Instructor |
-| `app/retrieval.py` | Retrieval provider abstraction, pgvector lookup, and optional one-hop FK expansion | `RetrievalProvider`, `get_retrieval_provider()` | Embeds the question and queries `schema_embeddings`; optional catalog neighbors are appended in deterministic order (the only registered backend) |
-| `app/embedding.py` | Config-selected sentence-transformer loading and embedding | `embed_passage()`, `embed_query()` | Loads and caches the configured embedding model; CPU model loading can be expensive |
-| `app/db.py` | Shared PostgreSQL connection-pool boundary | `readonly_connection()`, `close_pool()` | Opens pooled connections and sets transactions read-only |
-| `app/sql_guard.py` | Deterministic SQL security boundary | `guard_sql()`, `SQLGuardResult`, `default_guard_config()` | Parses PostgreSQL ASTs; enforces read-only `SELECT`/`UNION`/`INTERSECT`/`EXCEPT`, walks AST to reject nested mutation/DDL/locking/command nodes (e.g., data-modifying CTEs, `SELECT ... INTO`, `FOR UPDATE`), enforces RBAC table scope, blocked functions (including `set_config`), and AST-based LIMIT policy |
-| `app/trace.py` | Internal telemetry and sanitized public execution trace | `InternalTrace`, `build_public_execution_trace()` | Records per-stage internal telemetry for logging and serializes sanitized `ExecutionTraceResponse` (`top_k`, `fk_expansion`, `execution_mode`, and independent validation check statuses) |
-| `app/auth.py` | Neon Auth JWT verification | `current_user(request)`, `current_user_id(request)` | Fetches and caches JWKS; accepts EdDSA/RS256; checks issuer (configured value and normalized origin) and optional audience; extracts `sub`, `email`, and `display_name`, or raises 401/503 |
-| `app/tenant.py` | Per-user provisioning and dataset ACL | `provision_user()`, `get_user()`, `user_has_dataset()` | Ensures `users`/`user_datasets` tables; captures/backfills user email and display name; on first sight of a user seeds default datasets. Uses `INGEST_DATABASE_URL` when serving as the read-only role |
-| `app/reliability.py` | Rate limiting and provider metrics | `RedisRateLimiter`, `InMemoryRateLimiter`, `ReliabilityMetrics` | Redis calls; counters for rejections and timeouts |
-| `app/executor.py` | PostgreSQL dry-run and bounded result execution | `dry_run()`, `execute()` | Runs `EXPLAIN`, fetches at most `max_result_rows + 1`, raises `RowCapExceeded`, returns a DataFrame |
+| Module | Responsibility | Notes |
+| --- | --- | --- |
+| `app/pipeline.py` | Stages and the retry loop | See below |
+| `app/retrieval.py` | Finds relevant tables | `PgVectorRetrievalProvider` (demos) and `TenantPgVectorRetrievalProvider` (user databases) |
+| `app/embedding.py` | Local embedding model | One cached model per process |
+| `app/schema.py` | `table_ddl()`: table definition text | Used by both ingestion paths and full-schema retrieval |
+| `app/prompting.py` | Prompts and retry feedback | Logs the message count, not the prompt |
+| `app/llm_client.py` | Generation with retry, call budget and one sticky fallback model | |
+| `app/providers/` | `LLMProvider` interface, Gemini, and the model-list cache | Anthropic and OpenAI are registered but unavailable. The cache key is an HMAC of the API key |
+| `app/sql_guard.py` | Deterministic AST policy | No LLM and no network |
+| `app/executor.py` | `EXPLAIN` and capped execution | Byte caps apply to user databases only |
+| `app/db.py` | Read-only pool on `DATABASE_URL` (1 to 5 connections) | `SET TRANSACTION READ ONLY` on each use |
+| `app/sql_judge.py` | AST equality, for evaluation | |
 
-## Pipeline Stages
+### Stages
 
-`build_pipeline_stages()` returns four stages in this order:
+`build_pipeline_stages()` returns four stages. Each takes and returns a validated `RetryState`.
 
-1. **Retrieval:** fills `retrieved_ddl` once. Empty retrieval is still considered complete and is not repeated on retries.
-2. **Generation:** rebuilds the prompt from `RetryState`, calls the injected generator, and validates `SqlResponse`.
-3. **Gate:** parses SQL and runs PostgreSQL `EXPLAIN`. Parse and dry-run errors update `last_error` and retry.
-4. **Execution:** runs the query with a row cap. Row-cap errors retry; other database errors are terminal.
+1. **Retrieval** runs once per request. The tables found become the authorized set.
+2. **Generation** rebuilds the prompt and calls the model. `irrelevant`, `needs_detail` or empty
+   SQL ends the request with a hint.
+3. **Gate** runs `guard_sql()`, rejects table-less text replies, then runs `EXPLAIN`.
+4. **Execution** runs the guarded SQL with a row cap.
 
-Every stage receives and returns a Pydantic-validated `RetryState`. Retrieval remains fixed; `last_sql` and `last_error` are replaced rather than appended.
+Before any stage, a question with fewer than two letters or digits is rejected without a model
+call.
 
-The gate invokes `guard_sql()` before PostgreSQL `EXPLAIN`. Guard diagnostics may contain internal table/function details for logs and tracing, but pipeline failures return generic security or authorization messages so restricted table names are not disclosed.
+| Outcome | Retried |
+| --- | --- |
+| SQL doesn't parse, guard rejects it, `EXPLAIN` fails, row or byte cap exceeded | Yes |
+| Other execution error, off-topic or unclear question, change request on a demo | No |
+| Timeout on a user database | No, `504` |
 
-## Ingestion
+Each retry replaces `last_sql` and `last_error`, so prompts don't grow. A change script on a user
+database passes the guard and is returned without `EXPLAIN` or execution. `EXPLAIN` and execution
+each open a new connection to a user database.
+
+### SQL guard
+
+Reads, in order: parse; exactly one statement; `SELECT` or a set operation; no mutation, DDL,
+locking or command node anywhere; no blocked function; every physical table authorized (CTE names
+resolved by scope); `LIMIT` an integer literal within the cap, added if missing.
+
+Change scripts (user databases only): at most 10 statements, all changes, no `COPY`, `GRANT`,
+`SET` or transaction commands, no blocked functions, and only authorized or newly created tables.
+Warnings are added for destructive statements.
+
+On user databases, reads may also use a short allowlist of `information_schema` and `pg_catalog`
+views. Rejections shown to users don't name restricted tables.
+
+## User database connections
 
 | Module | Responsibility |
 | --- | --- |
-| `ingest/schema_ingest.py` | Reads table metadata and foreign keys, renders one DDL block per table, embeds it, and upserts it into `schema_embeddings` |
-| `scripts/init.sql` | Creates the database roles, schema-embedding table, vector extension, and indexes |
-| `scripts/load_demo_dbs.sql` | Seeds the deterministic Chinook artist, album, and track data |
+| `app/connections/validate.py` | Parses the URL, allows only configured hosts on port 5432, checks every resolved address, pins one, connects with `verify-full` TLS in a read-only transaction, and checks that the role is read-only |
+| `app/connections/service.py` | Connection lifecycle: create, list, get, re-ingest, delete, and the reaper |
+| `app/connections/ingest.py` | `ingest_user_schemas()`: reads DDL, embeds it, and writes `tenant_schema_embeddings` |
 
-Ingestion uses the admin database URL and writes vectors. Serving uses the read-only database URL.
+When this runs, its limits, its failure behaviour and known problems are in
+[ingestion.md](ingestion.md).
 
-## Evaluation Modules
+## Ingestion and SQL scripts
 
-### `eval/` implementation namespace
+| File | Responsibility |
+| --- | --- |
+| `ingest/schema_ingest.py` | Command that embeds one demo schema into `schema_embeddings` |
+| `scripts/init.sql` | pgvector, the read-only role, `schema_embeddings` and its HNSW index |
+| `scripts/tenant.sql` | `users`, `user_datasets`, and revoking the serving role's access |
+| `scripts/tenant_connections.sql` | `tenant_connections`, `tenant_schema_embeddings`, and revoking access |
+| `scripts/load_demo_dbs.sql` | Chinook tables and data |
+| `scripts/load_benchmark_datasets.sql` | E-commerce, organization and complex synthetic tables and data |
 
-`eval/evaluator.py` executes gold and generated SQL independently and returns `SQLEvalResult`. It records execution flags, errors/categories, canonical `result_match`, separate AST match, columns, row counts, and wall-clock execution time.
+Compose runs `init.sql`, `tenant.sql` and `load_demo_dbs.sql` when its volume is created. The app applies both tenant
+scripts on first sign-in, and loads both dataset scripts for each new user.
 
-`eval/result_compare.py` exposes one comparator, `compare_result_sets()`. It compares result sets, not SQL text. Column order is significant; row order is ignored; duplicate rows are preserved; NULL is explicit; numeric representations are normalized.
+## Frontend (`frontend/src/`)
 
-`eval/models.py` defines `SQLEvalResult` and `SQLEvalSummary` as Pydantic reporting contracts.
+| File | Responsibility |
+| --- | --- |
+| `App.jsx` | Main page, session handling, query form and results |
+| `auth.ts` | Neon Auth client, token refresh, cross-tab sign-out, draft preservation |
+| `services/api.ts` | API client, timeouts, 401 retry, error events |
+| `llmKey.ts` | LLM key in memory only; model preferences in `sessionStorage` |
+| `dbCreds.js` | Connection strings, **including passwords**, in memory and `sessionStorage` |
+| `components/ConnectionsModal.jsx` | Connect, re-ingest, reconnect and disconnect |
+| `components/SettingsModal.jsx` | LLM key and model selection |
+| `components/ExecutionTraceDrawer.jsx` | Execution trace |
+| `utils/export.ts` | CSV and PDF export |
 
-`eval/run_benchmark.py` is the legacy-compatible live benchmark runner. It calls the pipeline for generated SQL, then evaluates gold versus generated results.
+## Evaluation
 
-`eval/benchmark.py` is the infrastructure benchmark. It checks pgvector, the HNSW index, seeded Chinook tables, and vector lookup latency. It is not SQL correctness evaluation.
+| Module | Responsibility |
+| --- | --- |
+| `eval/evaluator.py` | Runs gold and generated SQL and records both outcomes |
+| `eval/result_compare.py` | Compares results: column count and order matter, row order doesn't, duplicates kept, numbers normalized. Names matter only if both results are empty |
+| `eval/models.py` | Reporting models |
+| `eval/run_benchmark.py` | Live runner that writes JSONL. `eval/run_eval.py` is an alias |
+| `eval/run_benchmark_matrix.py` | Runs the 2×2 retry and foreign-key matrix |
+| `eval/benchmark.py` | Infrastructure check: pgvector, HNSW, Chinook tables and lookup latency. Not SQL accuracy |
+| `evaluation/runner.py` | Dataset-facing command: live, or `--gold-as-generated` without an LLM |
+| `evaluation/run_benchmark.py`, `benchmark.py` | Instrumented runs, repetitions, and five configurations including full schema |
+| `evaluation/datasets.py` | Dataset registry and the `/api/datasets` catalog |
+| `evaluation/bird/loader.py` | BIRD Mini-Dev loader |
 
-### `evaluation/` dataset namespace
+| Questions | Count |
+| --- | --- |
+| `eval/questions.json` (Chinook) | 23 |
+| `evaluation/chinook/cases.json` (deploy gate) | 5 |
+| E-commerce (version 2), organization, complex synthetic | 6 each |
 
-`evaluation/chinook/cases.json` is the five-case deterministic regression dataset.
+## CI and deployment
 
-`evaluation/runner.py` is the dataset-facing CLI. Normal mode runs live generation. `--gold-as-generated` runs the credential-free evaluator/database smoke test used by Docker CI; it validates the evaluator and fixture, not model quality.
+| Workflow | Jobs |
+| --- | --- |
+| `.github/workflows/ci.yml` | **Frontend:** install, audit, build. **Quality:** Ruff, Black, pytest. **Docker/Postgres:** image build, pgvector check, foreign-key tests as a `SELECT`-only role, Chinook ingestion, gold-SQL evaluations, optional live evaluation, health check |
+| `.github/workflows/codeql.yml` | CodeQL for Actions, JavaScript/TypeScript and Python, pinned to v4.39.1 |
+| `cloudbuild.yaml` | Build, pytest in the image, live Chinook evaluation that must score 100%, push, deploy to Cloud Run |
 
-`evaluation/bird/README.md` documents the opt-in BIRD Mini-Dev location and command. BIRD data is intentionally not committed and is not part of push/PR CI.
-
-## CI Ownership
-
-`.github/workflows/ci.yml` has three responsibilities:
-
-- **Frontend job:** `npm ci`, `npm audit --audit-level=high`, and `vite build`.
-- **Quality job:** Ruff, Black, and Python tests.
-- **Docker/Postgres job:** populate the ignored wheel cache, build the offline image, validate Compose, run the pgvector infrastructure benchmark, run the Chinook evaluator smoke test, and check API health.
-
-`.github/workflows/codeql.yml` runs CodeQL static security analysis across `actions`, `javascript-typescript`, and `python` on push, pull requests, weekly schedule, and manual `workflow_dispatch` (pinned to `github/codeql-action@v4.39.1` so runners reuse the pre-cached CodeQL `2.27.3` bundle instead of failing on upstream release-download `504` timeouts).
-
-The normal CI smoke test uses gold SQL as controlled generated SQL so it does not require a Gemini credential. Live generation and BIRD evaluation belong in manual or scheduled workflows once credentials, dataset licensing, and regression thresholds are configured.
+Gold-SQL evaluations check the evaluator and fixtures, not model quality. Deployment doesn't run
+ingestion.

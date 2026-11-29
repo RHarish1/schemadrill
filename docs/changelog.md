@@ -1,6 +1,6 @@
 # Shipped Features and Bugs Solved
 
-Derived from `git log` (2026-09-26 to 2026-11-28). Hashes are abbreviated.
+Derived from `git log` (2026-09-26 to 2026-11-29). Hashes are abbreviated.
 
 ## Timeline of shipped features
 
@@ -40,16 +40,20 @@ Derived from `git log` (2026-09-26 to 2026-11-28). Hashes are abbreviated.
 | 11-15 | **v0.7.2**: logo mark, README banner and favicons | `37b2974` |
 | 11-15 | **v0.7.3**: query relevance and clarity gate with guidance card | `3e5cd1a` |
 | 11-28 | **v0.8.0**: SQL guard and user-table access hardening, foreign keys for read-only roles, retry feedback, default `top_k` 6, e-commerce benchmark version 2, code and docs cleanup | `794bb25`, `6d2ef95`, `6db98db`, `244f653`, `03a9e48`, `743d361`, `b7dbf24` |
+| 11-29 | **v0.8.1**: documentation only. New ingestion, API and configuration references; rewritten module reference and solution design; corrected setup, expiry and test instructions; known problems recorded | this commit |
 
 ## Feature inventory
 
 - **Query API** (`POST /query`), datasets API (`/api/datasets`), user profile API (`GET /api/me`), metrics, public `/health`.
-- **Retrieval**: pgvector HNSW over per-table DDL, optional FK expansion, full-schema baseline, pluggable provider interface.
+- **Retrieval**: pgvector HNSW over per-table DDL, exact per-connection search for user databases, optional FK expansion, full-schema baseline.
 - **Generation**: Gemini via Instructor, structured `SqlResponse`, stateless bounded self-correction.
-- **Safety**: Full-AST SQL guard (35 adversarial tests, rejecting nested mutations/CTEs, `SELECT ... INTO`, `FOR UPDATE`, and `set_config`), `EXPLAIN` gate, read-only transaction and `SELECT`-only serving role, row cap.
-- **Reliability**: Redis rate limit per user, concurrency admission, provider backoff and timeouts.
+- **Safety**: Full-AST SQL guard (57 test cases, rejecting nested mutations/CTEs, `SELECT ... INTO`, `FOR UPDATE`, and `set_config`), `EXPLAIN` gate, read-only transaction and `SELECT`-only serving role, row cap.
+- **Reliability**: Redis or in-memory rate limits, concurrency admission, provider backoff and timeouts.
 - **Auth and tenancy**: Neon Auth (Google provider) JWT verification, user profile capture/backfill (`email`, `display_name`), per-user dataset registry, idempotent provisioning.
 - **Frontend**: React/Vite SPA, dataset dropdown, example questions, API status, signed-in user identity chip, cross-tab sign-out, 401 token refresh, session-expiry prompt with OAuth draft preservation.
+- **User databases**: connect, inspect, ingest, query, re-ingest and delete; SSRF, TLS and read-only role checks; change scripts that are never executed.
+- **BYOK**: Gemini keys per request, model choice, one fallback model, free and BYOK limits.
+- **Export**: client-side CSV and PDF.
 - **Evaluation**: result-set accuracy, execution success, AST similarity, retries, tokens, stage latency (mean/median/p95), ablation matrix, repeated runs, BIRD loader, Chinook cases.
 - **CI/CD**: GitHub Actions (lint, tests, frontend, Docker smoke) and Cloud Build (pytest and live Gemini 100% gate before deploy).
 

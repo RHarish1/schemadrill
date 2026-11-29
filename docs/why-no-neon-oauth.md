@@ -28,8 +28,8 @@ terms can change):
 | Need | Approach |
 | --- | --- |
 | Link a user's database | User pastes their own connection string |
-| Safe access | We recommend a dedicated read-only role (and a separate writer role for uploads) |
-| User has no Neon account | We link to neon.com sign-up; they return and paste the string |
+| Safe access | A read-only role is required; other roles are rejected. Uploads, if built, would use a separate writer role |
+| User has no Neon account | The wiki links to neon.com sign-up; they return and paste the string. The app has no link yet |
 | Database dropdown | One entry per saved connection |
 
 Trade-off: a few more onboarding steps and no automatic return redirect. Everything else in
@@ -38,8 +38,9 @@ the product works the same.
 ## How a user does it (short version)
 
 1. Open your Neon project and click **Connect**.
-2. Pick the role and database, copy the connection string.
-3. Paste it into **Connections > Add database** in SchemaDrill.
+2. Copy the connection string for a **read-only role**. The default owner role is rejected.
+3. In SchemaDrill, click **Databases**, paste it, and click **Inspect schemas**.
+4. Choose the schemas and click **Connect & Ingest**.
 
 Full guide, including creating a read-only role: [wiki/connect-neon.md](wiki/connect-neon.md).
 

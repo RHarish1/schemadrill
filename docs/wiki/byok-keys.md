@@ -50,12 +50,15 @@ request. It uses the same key. It doesn't switch for an invalid key.
 | --- | --- |
 | Queries with your key | 30 per minute |
 | Key validations | 5 per minute |
+| Calls to Gemini for one question | 12, including retries and the fallback model |
+| Time for one question | 90 seconds |
 | Free tier (no key) | 5 per hour and 15 per day per user, plus a limit shared by all users |
 
 | Problem | What you see |
 | --- | --- |
 | Google rejects the key | A message to update your key; the page removes it |
 | Your Gemini quota or rate limit is exceeded | A quota message. Wait, switch models, or check your Google quota |
+| The chosen model isn't available to your key | A message to choose another. Validate the key again for a fresh list |
 | Gemini is temporarily unavailable | A "busy or unavailable" message. Try again later |
 
 SchemaDrill doesn't save multiple keys, rotate between keys, or retry a failed question for you
