@@ -530,6 +530,8 @@ def test_validate_endpoint_and_model_cache_and_query_model_validation(monkeypatc
 
 def test_frontend_never_uses_local_storage_and_clears_key_on_signout_and_403():
     frontend_src = Path(__file__).resolve().parent.parent / "frontend" / "src"
+    if not frontend_src.is_dir():
+        pytest.skip("frontend/src is not in the Docker image; GitHub CI runs this from a checkout")
     for path in frontend_src.rglob("*"):
         if path.is_file() and path.suffix in {".ts", ".tsx", ".js", ".jsx"}:
             content = path.read_text(encoding="utf-8")
