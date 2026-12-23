@@ -51,7 +51,7 @@ def _configure_test_env(monkeypatch, *, base_settings: Settings | None = None):
     )
     monkeypatch.setattr("app.auth._jwks_client", lambda: fake_jwks)
     monkeypatch.setattr("app.api.deps.provision_user", lambda *args, **kwargs: False)
-    monkeypatch.setattr("app.main.user_has_dataset", lambda *args, **kwargs: True)
+    monkeypatch.setattr("app.services.query.user_has_dataset", lambda *args, **kwargs: True)
 
     now = int(time.time())
     token = jwt.encode(
@@ -132,7 +132,7 @@ def test_query_applies_default_and_custom_tuning_options_to_pipeline(monkeypatch
             trace=trace,
         )
 
-    monkeypatch.setattr("app.main.run_pipeline", pipeline_with_mocked_llm)
+    monkeypatch.setattr("app.services.query.run_pipeline", pipeline_with_mocked_llm)
 
     with TestClient(app) as client:
         default_resp = client.post(
@@ -197,7 +197,9 @@ def test_query_allows_up_to_three_retries_when_requested(monkeypatch):
             trace=trace,
         )
 
-    monkeypatch.setattr("app.main.run_pipeline", pipeline_with_three_failures_then_success)
+    monkeypatch.setattr(
+        "app.services.query.run_pipeline", pipeline_with_three_failures_then_success
+    )
 
     with TestClient(app) as client:
         response = client.post(

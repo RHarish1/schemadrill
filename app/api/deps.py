@@ -46,12 +46,13 @@ def llm_credentials(request: Request) -> LlmCredentials:
 LlmHeaders = Annotated[LlmCredentials, Depends(llm_credentials)]
 
 
-def db_url_header(request: Request) -> SecretStr:
+def db_url_header(request: Request) -> SecretStr | None:
     value = (request.headers.get("X-DB-Url") or "").strip()
-    if not value:
-        raise ApiError(403, "Missing X-DB-Url header", code="db_credentials_required")
-    return SecretStr(value)
+    return SecretStr(value) if value else None
 
 
 def decoded_db_url_header(request: Request) -> SecretStr:
-    return SecretStr(unquote(db_url_header(request).get_secret_value()))
+    db_url = db_url_header(request)
+    if db_url is None:
+        raise ApiError(403, "Missing X-DB-Url header", code="db_credentials_required")
+    return SecretStr(unquote(db_url.get_secret_value()))

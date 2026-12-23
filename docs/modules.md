@@ -7,12 +7,12 @@ settings see [configuration.md](configuration.md).
 ## Call paths
 
 ```text
-Question        app.main -> app.pipeline
+Question        app.api.query -> app.services.query -> app.pipeline
                   -> app.retrieval -> app.embedding, app.db or the control-plane DB
                   -> app.prompting -> app.llm_client -> app.providers
                   -> app.sql_guard -> app.executor -> app.db or app.connections.validate
 
-Connect a DB    app.main -> app.connections.service
+Connect a DB    app.api.connections -> app.connections.service
                   -> app.connections.validate      (URL, SSRF, TLS, role checks)
                   -> app.connections.ingest -> app.schema, app.embedding
 
@@ -27,7 +27,14 @@ Evaluation      evaluation.runner -> evaluation.live -> app.pipeline, evaluation
 
 | Module | Responsibility | Notes |
 | --- | --- | --- |
-| `app/main.py` | FastAPI app: endpoints, tiers, rate limits, concurrency, deadline, error mapping | Startup preloads the embedding model and runs the reaper. Unhandled errors become a generic 500 |
+| `app/main.py` | Creates the app: startup, request IDs, routers, frontend files | Startup preloads the embedding model and runs the reaper. Unhandled errors become a generic 500 |
+| `app/api/` | Endpoints: `health`, `account`, `llm`, `connections`, `query` | Reads the request and calls a service. No business rules |
+| `app/api/deps.py` | Settings, sign-in and credential headers for endpoints | Sign-in is checked before the request's fields, and adds new users to the database |
+| `app/api/errors.py` | `ApiError`, its response, and the mapping from connection and Gemini failures | Endpoints and services raise `ApiError`; one handler builds the response |
+| `app/services/query.py` | Checks what a question targets, then runs the pipeline within the deadline | |
+| `app/services/quota.py` | Free-tier, own-key and per-minute limits | Free queries are refused if the limiter is down, whatever `REDIS_FAIL_OPEN` says |
+| `app/services/models.py` | Allowed models, chosen model, fallback and retry budget | |
+| `app/services/slots.py` | Concurrency limits, in total and per user database | A timed-out query keeps its slots until its thread ends |
 | `app/config.py` | `Settings`, `get_settings()`, request-scoped secrets | Chooses the control-plane URL. Holds the request ID, active LLM key and DB URL in context variables so logs can redact them |
 | `app/models.py` | Pydantic contracts: requests, responses, `SqlResponse`, `RetryState`, `DDLBlock`, guard models | No I/O |
 | `app/auth.py` | Neon Auth JWT verification | EdDSA and RS256 only; issuer and audience checked when configured |

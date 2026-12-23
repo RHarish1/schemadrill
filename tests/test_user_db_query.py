@@ -1,5 +1,7 @@
 import asyncio
 import datetime
+import threading
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from urllib.parse import quote
@@ -246,7 +248,7 @@ def test_user_db_query_404_and_409_states(monkeypatch):
 
     # 1. Not found / cross-tenant -> 404
     monkeypatch.setattr(
-        "app.main.get_connection",
+        "app.services.query.get_connection",
         lambda *args, **kwargs: (_ for _ in ()).throw(
             ConnectionNotFoundError("Connection not found")
         ),
@@ -265,7 +267,7 @@ def test_user_db_query_404_and_409_states(monkeypatch):
 
         # 2. ingest_status != ready -> 409
         monkeypatch.setattr(
-            "app.main.get_connection",
+            "app.services.query.get_connection",
             lambda *args, **kwargs: _sample_conn_summary(ingest_status="running"),
         )
         resp = client.post(
@@ -282,7 +284,7 @@ def test_user_db_query_404_and_409_states(monkeypatch):
 
         # 3. Expired -> 409 schema_stale
         monkeypatch.setattr(
-            "app.main.get_connection",
+            "app.services.query.get_connection",
             lambda *args, **kwargs: _sample_conn_summary(is_expired=True),
         )
         resp = client.post(
@@ -299,7 +301,7 @@ def test_user_db_query_404_and_409_states(monkeypatch):
 
         # 4. Schema not in connection -> 404
         monkeypatch.setattr(
-            "app.main.get_connection",
+            "app.services.query.get_connection",
             lambda *args, **kwargs: _sample_conn_summary(schemas=["analytics"]),
         )
         resp = client.post(
@@ -321,7 +323,9 @@ def test_user_db_connection_mismatch_returns_403(monkeypatch):
     headers["X-DB-Url"] = quote(
         "postgresql://wrong_role:supersecretpw@ep-cool-123.us-east-2.aws.neon.tech/neondb"
     )
-    monkeypatch.setattr("app.main.get_connection", lambda *args, **kwargs: _sample_conn_summary())
+    monkeypatch.setattr(
+        "app.services.query.get_connection", lambda *args, **kwargs: _sample_conn_summary()
+    )
     monkeypatch.setattr(
         "app.pipeline.parse_and_validate_db_url",
         lambda *args, **kwargs: ParsedConnectionInfo(
@@ -356,11 +360,13 @@ def test_user_db_timeout_and_unreachable_error_mapping(monkeypatch):
     headers["X-DB-Url"] = quote(
         "postgresql://schemadrill_reader:supersecretpw@ep-cool-123.us-east-2.aws.neon.tech/neondb"
     )
-    monkeypatch.setattr("app.main.get_connection", lambda *args, **kwargs: _sample_conn_summary())
+    monkeypatch.setattr(
+        "app.services.query.get_connection", lambda *args, **kwargs: _sample_conn_summary()
+    )
 
     # 1. Timeout -> 504 + user_db_timeouts metric
     monkeypatch.setattr(
-        "app.main.run_pipeline",
+        "app.services.query.run_pipeline",
         lambda *args, **kwargs: (_ for _ in ()).throw(
             DatabaseTimeoutError("DB timed out", code="user_db_timeout")
         ),
@@ -381,7 +387,7 @@ def test_user_db_timeout_and_unreachable_error_mapping(monkeypatch):
 
         # 2. Unreachable -> 503 + user_db_unreachable metric
         monkeypatch.setattr(
-            "app.main.run_pipeline",
+            "app.services.query.run_pipeline",
             lambda *args, **kwargs: (_ for _ in ()).throw(
                 DatabaseUnreachableError("Unreachable", code="user_db_unreachable")
             ),
@@ -663,7 +669,9 @@ def test_user_db_concurrency_cap_and_connection_closed(monkeypatch):
     headers["X-DB-Url"] = quote(
         "postgresql://schemadrill_reader:secretpw@ep-cool-123.us-east-2.aws.neon.tech/neondb"
     )
-    monkeypatch.setattr("app.main.get_connection", lambda *args, **kwargs: _sample_conn_summary())
+    monkeypatch.setattr(
+        "app.services.query.get_connection", lambda *args, **kwargs: _sample_conn_summary()
+    )
 
     # Simulate 2 slots already held for this user (set inside TestClient after lifespan)
     with TestClient(app) as client:
@@ -725,3 +733,43 @@ def test_user_db_concurrency_cap_and_connection_closed(monkeypatch):
     )
     assert res.status == "success"
     assert fake_conn.__exit__.call_count == 2  # once for dry_run, once for execute
+
+
+def test_timed_out_query_keeps_its_slots_until_its_thread_ends(monkeypatch):
+    settings = Settings(
+        _env_file=None,
+        neon_auth_jwks_url="https://auth.example.neon.tech/neondb/auth/.well-known/jwks.json",
+        neon_auth_issuer="https://auth.example.neon.tech/neondb/auth",
+        preload_embedding_model=False,
+        query_deadline_seconds=0.1,
+        max_concurrent_queries=1,
+        max_concurrent_user_db_queries_per_user=1,
+    )
+    headers, _ = _make_auth(monkeypatch, sub="slow-user", settings=settings)
+    headers["X-LLM-Api-Key"] = "AIzaSyByokKey123456"
+    headers["X-DB-Url"] = quote("postgresql://reader:pw@ep-cool-123.us-east-2.aws.neon.tech/neondb")
+    thread_may_end = threading.Event()
+    monkeypatch.setattr(
+        "app.services.query.get_connection", lambda *args, **kwargs: _sample_conn_summary()
+    )
+    monkeypatch.setattr(
+        "app.services.query.run_pipeline", lambda *args, **kwargs: thread_may_end.wait(10)
+    )
+    body = {
+        "question": "Count users",
+        "db": "public",
+        "connection_id": "11111111-2222-3333-4444-555555555555",
+    }
+
+    with TestClient(app) as client:
+        try:
+            assert client.post("/query", headers=headers, json=body).status_code == 504
+            slots = [app.state.query_slots, app.state.user_db_semaphores["slow-user"]]
+            assert [slot.locked() for slot in slots] == [True, True]
+            assert client.post("/query", headers=headers, json=body).status_code == 503
+        finally:
+            thread_may_end.set()
+        give_up_at = time.monotonic() + 5
+        while any(slot.locked() for slot in slots) and time.monotonic() < give_up_at:
+            client.get("/health")
+        assert [slot.locked() for slot in slots] == [False, False]

@@ -51,7 +51,7 @@ def _make_auth(monkeypatch, *, sub: str = "byok-user-1", settings: Settings | No
     )
     monkeypatch.setattr("app.auth._jwks_client", lambda: fake_jwks)
     monkeypatch.setattr("app.api.deps.provision_user", lambda *args, **kwargs: False)
-    monkeypatch.setattr("app.main.user_has_dataset", lambda *args, **kwargs: True)
+    monkeypatch.setattr("app.services.query.user_has_dataset", lambda *args, **kwargs: True)
 
     now = int(time.time())
     token = jwt.encode(
@@ -99,7 +99,7 @@ def test_key_never_appears_in_logs_traces_errors_or_repr(monkeypatch, caplog):
     def raise_error_with_key(*args, **kwargs):
         raise _wrapped_genai_error(500, "INTERNAL", f"Upstream failed for key {user_key}")
 
-    monkeypatch.setattr("app.main.run_pipeline", raise_error_with_key)
+    monkeypatch.setattr("app.services.query.run_pipeline", raise_error_with_key)
 
     with caplog.at_level(logging.INFO):
         with TestClient(app) as client:
@@ -186,7 +186,7 @@ def test_free_tier_fails_closed_when_redis_down_and_byok_follows_fail_open(monke
             raise ConnectionError("redis down")
 
     monkeypatch.setattr(
-        "app.main.run_pipeline",
+        "app.services.query.run_pipeline",
         lambda *args, **kwargs: QueryResult(
             status="success",
             sql="SELECT 1",
@@ -240,7 +240,7 @@ def test_free_tier_buckets_and_global_cap_and_no_redis_in_memory(monkeypatch):
     headers_u2 = {"Authorization": f"Bearer {token_u2}"}
 
     monkeypatch.setattr(
-        "app.main.run_pipeline",
+        "app.services.query.run_pipeline",
         lambda *args, **kwargs: QueryResult(
             status="success",
             sql="SELECT 1",
@@ -293,7 +293,7 @@ def test_error_classification_invalid_key_and_byok_429(monkeypatch):
 
     headers, _, _ = _make_auth(monkeypatch)
     monkeypatch.setattr(
-        "app.main.run_pipeline",
+        "app.services.query.run_pipeline",
         lambda *args, **kwargs: (_ for _ in ()).throw(err_400_key),
     )
     with TestClient(app) as client:
@@ -307,7 +307,7 @@ def test_error_classification_invalid_key_and_byok_429(monkeypatch):
 
         err_429 = _wrapped_genai_error(429, "RESOURCE_EXHAUSTED", "Quota exceeded", retry_after="9")
         monkeypatch.setattr(
-            "app.main.run_pipeline",
+            "app.services.query.run_pipeline",
             lambda *args, **kwargs: (_ for _ in ()).throw(err_429),
         )
         resp_429 = client.post(
@@ -446,7 +446,7 @@ def test_validate_endpoint_and_model_cache_and_query_model_validation(monkeypatc
         lambda self, api_key, timeout_ms=10_000: FakeGenaiClient(),
     )
     monkeypatch.setattr(
-        "app.main.run_pipeline",
+        "app.services.query.run_pipeline",
         lambda *args, **kwargs: QueryResult(
             status="success",
             sql="SELECT 1",

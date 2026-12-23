@@ -9,6 +9,7 @@ from starlette.datastructures import State
 
 from app.api.errors import INVALID_KEY_DETAIL, ApiError
 from app.config import Settings
+from app.models import QueryRequest
 from app.providers import (
     ModelInfo,
     ProviderUnavailableError,
@@ -65,3 +66,52 @@ async def allowed_models(
         ) from error
     state.model_cache.set(provider.name, api_key, pepper, models)
     return models
+
+
+@dataclass(frozen=True)
+class ModelPlan:
+    model: str
+    fallback: str | None
+    max_retries: int
+    provider_max_attempts: int
+
+
+async def plan_models(
+    state: State,
+    settings: Settings,
+    payload: QueryRequest,
+    llm: LlmCredentials,
+    provider,
+    quota_left: int,
+) -> ModelPlan:
+    chosen = payload.model is not None or payload.fallback_model is not None
+    if llm.api_key is None:
+        if chosen:
+            raise ApiError(400, "Model selection requires your own API key.")
+        return ModelPlan(
+            model=settings.free_tier_model or settings.model_name,
+            fallback=None,
+            max_retries=min(payload.max_retries, settings.free_tier_max_retries),
+            provider_max_attempts=settings.free_tier_provider_max_attempts,
+        )
+
+    if chosen:
+        try:
+            models = await allowed_models(state, settings, provider, llm.api_key)
+        except ApiError as error:
+            if error.code == "invalid_llm_key":
+                error.headers = {"X-RateLimit-Remaining": str(quota_left)}
+            raise
+        allowed = {model.id for model in models}
+        if payload.model is not None and payload.model not in allowed:
+            raise ApiError(400, "Selected model is not available for your API key.")
+        if payload.fallback_model is not None and payload.fallback_model not in allowed:
+            raise ApiError(400, "Selected fallback model is not available for your API key.")
+    model = payload.model or settings.model_name
+    fallback = payload.fallback_model
+    return ModelPlan(
+        model=model,
+        fallback=fallback if fallback != model else None,
+        max_retries=payload.max_retries,
+        provider_max_attempts=settings.provider_max_attempts,
+    )

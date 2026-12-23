@@ -1,6 +1,7 @@
 """Request limits, counted in Redis or in memory."""
 
 import logging
+from datetime import UTC, datetime
 
 from starlette.datastructures import State
 
@@ -26,3 +27,69 @@ async def check_per_minute(
         if not settings.redis_fail_open:
             raise ApiError(503, "Rate limiter unavailable") from error
         return None
+
+
+async def enforce_query_quota(state: State, settings: Settings, user_id: str, tier: str) -> int:
+    """Count one query and return how many the user has left."""
+    if tier == "free":
+        return await _enforce_free_quota(state, settings, user_id)
+    return await _enforce_byok_quota(state, settings, user_id)
+
+
+async def _enforce_free_quota(state: State, settings: Settings, user_id: str) -> int:
+    today = datetime.now(UTC).strftime("%Y%m%d")
+    buckets = (
+        (f"free:hour:{user_id}", settings.free_tier_hourly_limit, 3600),
+        (f"free:day:{user_id}", settings.free_tier_daily_limit, 86400),
+        (f"free:global:{today}", settings.free_tier_global_daily_limit, 86400),
+    )
+    remaining = []
+    for key, limit, window in buckets:
+        try:
+            result = await state.rate_limiter.check(key, limit, window)
+        except Exception as error:
+            # REDIS_FAIL_OPEN is ignored here: free queries spend our own Gemini key.
+            _log_limiter_down("free", error)
+            raise ApiError(503, "Rate limiter unavailable") from error
+        if not result.allowed:
+            state.metrics.increment("free_tier_rejections")
+            state.metrics.increment("rate_limit_rejections")
+            logger.info("free_tier_rate_limit_rejected request_id=%s", get_request_id())
+            raise ApiError(
+                429,
+                "Free tier limit reached. Add your own Gemini API key in Settings to continue "
+                "with your own quota.",
+                code="free_tier_exhausted",
+                headers=_blocked_headers(result),
+            )
+        remaining.append(result.remaining)
+    return min(remaining)
+
+
+async def _enforce_byok_quota(state: State, settings: Settings, user_id: str) -> int:
+    limit = settings.byok_rate_limit_per_minute
+    try:
+        result = await state.rate_limiter.check(f"byok:{user_id}", limit, 60)
+    except Exception as error:
+        _log_limiter_down("byok", error)
+        if not settings.redis_fail_open:
+            raise ApiError(503, "Rate limiter unavailable") from error
+        return limit
+    if not result.allowed:
+        state.metrics.increment("rate_limit_rejections")
+        logger.info("byok_rate_limit_rejected request_id=%s", get_request_id())
+        raise ApiError(429, "Rate limit exceeded", headers=_blocked_headers(result))
+    return result.remaining
+
+
+def _log_limiter_down(tier: str, error: Exception) -> None:
+    logger.warning(
+        "rate_limiter_unavailable request_id=%s tier=%s error_type=%s",
+        get_request_id(),
+        tier,
+        type(error).__name__,
+    )
+
+
+def _blocked_headers(result: RateLimitResult) -> dict[str, str]:
+    return {"Retry-After": str(result.retry_after), "X-RateLimit-Remaining": "0"}

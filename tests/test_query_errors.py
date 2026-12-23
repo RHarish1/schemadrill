@@ -35,7 +35,7 @@ def _auth_headers(monkeypatch) -> dict[str, str]:
     )
     monkeypatch.setattr("app.auth._jwks_client", lambda: fake_jwks)
     monkeypatch.setattr("app.api.deps.provision_user", lambda *args, **kwargs: False)
-    monkeypatch.setattr("app.main.user_has_dataset", lambda *args, **kwargs: True)
+    monkeypatch.setattr("app.services.query.user_has_dataset", lambda *args, **kwargs: True)
 
     now = int(time.time())
     token = jwt.encode(
@@ -80,7 +80,7 @@ def test_query_exposes_model_rate_limit_safely_and_logs_details(monkeypatch, cap
     def raise_rate_limit(*args, **kwargs):
         raise wrapped_429
 
-    monkeypatch.setattr("app.main.run_pipeline", raise_rate_limit)
+    monkeypatch.setattr("app.services.query.run_pipeline", raise_rate_limit)
 
     with caplog.at_level("WARNING", logger="app.api.errors"):
         with TestClient(app) as client:
@@ -116,7 +116,7 @@ def test_query_exposes_model_unavailable_safely_and_logs_details(monkeypatch, ca
     def raise_unavailable(*args, **kwargs):
         raise wrapped_503
 
-    monkeypatch.setattr("app.main.run_pipeline", raise_unavailable)
+    monkeypatch.setattr("app.services.query.run_pipeline", raise_unavailable)
 
     with caplog.at_level("WARNING", logger="app.api.errors"):
         with TestClient(app) as client:
@@ -142,7 +142,7 @@ def test_query_hides_internal_config_mistakes_and_logs_exception(monkeypatch, ca
     def raise_config_error(*args, **kwargs):
         raise RuntimeError("GEMINI_API_KEY is not configured")
 
-    monkeypatch.setattr("app.main.run_pipeline", raise_config_error)
+    monkeypatch.setattr("app.services.query.run_pipeline", raise_config_error)
 
     with caplog.at_level("ERROR", logger="app.api.errors"):
         with TestClient(app) as client:

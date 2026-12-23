@@ -18,7 +18,7 @@ flowchart LR
     User([User browser])
     subgraph CR["Google Cloud Run (asia-south1)"]
         FE["React/Vite SPA<br/>(static, served by FastAPI)"]
-        API["FastAPI app<br/>app/main.py"]
+        API["FastAPI app<br/>app/main.py, app/api, app/services"]
         EMB["Embedding model<br/>BAAI/bge-small-en-v1.5<br/>(preloaded, CPU)"]
     end
     NAuth["Neon Auth<br/>(Managed Better Auth + Google OAuth)"]

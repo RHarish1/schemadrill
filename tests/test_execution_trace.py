@@ -70,7 +70,7 @@ def _auth_headers(monkeypatch) -> dict[str, str]:
     )
     monkeypatch.setattr("app.auth._jwks_client", lambda: fake_jwks)
     monkeypatch.setattr("app.api.deps.provision_user", lambda *args, **kwargs: False)
-    monkeypatch.setattr("app.main.user_has_dataset", lambda *args, **kwargs: True)
+    monkeypatch.setattr("app.services.query.user_has_dataset", lambda *args, **kwargs: True)
 
     now = int(time.time())
     token = jwt.encode(
@@ -310,7 +310,7 @@ def test_query_endpoint_returns_execution_trace_on_provider_503_failure(monkeypa
             trace=trace,
         )
 
-    monkeypatch.setattr("app.main.run_pipeline", pipeline_with_503)
+    monkeypatch.setattr("app.services.query.run_pipeline", pipeline_with_503)
 
     with TestClient(app) as client:
         response = client.post(
@@ -357,7 +357,7 @@ def test_query_endpoint_returns_execution_trace_on_internal_error_without_leakin
             trace=trace,
         )
 
-    monkeypatch.setattr("app.main.run_pipeline", pipeline_with_config_error)
+    monkeypatch.setattr("app.services.query.run_pipeline", pipeline_with_config_error)
 
     with TestClient(app) as client:
         response = client.post(
