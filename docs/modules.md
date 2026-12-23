@@ -50,7 +50,7 @@ Evaluation      evaluation.runner -> evaluation.live -> app.pipeline, evaluation
 | `app/pipeline.py` | Stages and the retry loop | See below |
 | `app/retrieval.py` | Finds relevant tables | `PgVectorRetrievalProvider` (demos) and `TenantPgVectorRetrievalProvider` (user databases) |
 | `app/embedding.py` | Local embedding model | One cached model per process |
-| `app/schema.py` | `table_ddl()`: table definition text | Used by both ingestion paths and full-schema retrieval |
+| `app/schema.py` | `table_ddls()`: definition text for many tables at once | Used by both ingestion paths and full-schema retrieval |
 | `app/prompting.py` | Prompts and retry feedback | Logs the message count, not the prompt |
 | `app/llm_client.py` | Generation with retry, call budget and one sticky fallback model | |
 | `app/providers/` | `LLMProvider` interface, Gemini, and the model-list cache | Anthropic and OpenAI are registered but unavailable. The cache key is an HMAC of the API key |

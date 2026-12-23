@@ -5,7 +5,7 @@ from pgvector.psycopg import register_vector
 
 from app.config import get_settings
 from app.embedding import embed_passage
-from app.schema import table_ddl
+from app.schema import table_ddls
 
 
 def ingest_schema(schema_name: str) -> None:
@@ -21,8 +21,8 @@ def ingest_schema(schema_name: str) -> None:
             (schema_name,),
         ).fetchall()
         with connection.cursor() as cursor:
-            for (table_name,) in tables:
-                ddl_text = table_ddl(connection, schema_name, table_name)
+            ddls = table_ddls(connection, schema_name, [table_name for (table_name,) in tables])
+            for table_name, ddl_text in ddls.items():
                 cursor.execute(
                     """
                     INSERT INTO schema_embeddings (schema_name, table_name, ddl_text, embedding)

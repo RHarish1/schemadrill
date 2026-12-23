@@ -138,7 +138,7 @@ Full description, limits and known problems: **[ingestion.md](ingestion.md)**.
 
 | Topic | Planned | Built | Why |
 | --- | --- | --- | --- |
-| Code | Reuse `ingest/schema_ingest.py` | Separate `app/connections/ingest.py`; shared `table_ddl()` and `embed_passage()` | Needs deadlines, caps and two databases |
+| Code | Reuse `ingest/schema_ingest.py` | Separate `app/connections/ingest.py`; shared `table_ddls()` and `embed_passage()` | Needs deadlines, caps and two databases |
 | Storage | `connection_id` on `schema_embeddings` | Separate `tenant_schema_embeddings` | Keeps the serving role off tenant data |
 | When | Background job with an `indexing` state | During the request, with a 60 s deadline | No job system. The request already holds the credentials |
 | Table limit | For example 500 | 200 | Must finish within the deadline |

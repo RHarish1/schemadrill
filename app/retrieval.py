@@ -11,7 +11,7 @@ from app.config import Settings, get_settings
 from app.db import readonly_connection
 from app.embedding import embed_query
 from app.models import DDLBlock, RetrievalResult
-from app.schema import table_ddl
+from app.schema import table_ddls
 from app.trace import get_current_trace
 
 logger = logging.getLogger(__name__)
@@ -66,10 +66,19 @@ class PgVectorRetrievalProvider:
         return _retrieve_with_fk_expansion(blocks, db)
 
 
+# Definitions quote a name only when PostgreSQL needs it, with any quote inside it doubled.
+_IDENTIFIER = r'(?:"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_]*)'
 _FK_REF_PATTERN = re.compile(
-    r"REFERENCES\s+(?:[A-Za-z_][A-Za-z0-9_]*\.)?([A-Za-z_][A-Za-z0-9_]*)\s*\(",
-    re.IGNORECASE,
+    rf"REFERENCES\s+(?:{_IDENTIFIER}\.)?({_IDENTIFIER})\s*\(", re.IGNORECASE
 )
+
+
+def _referenced_tables(ddl_text: str) -> set[str]:
+    """Names of the tables a definition's foreign keys point to, without quotes."""
+    return {
+        name[1:-1].replace('""', '"') if name.startswith('"') else name
+        for name in _FK_REF_PATTERN.findall(ddl_text)
+    }
 
 
 class TenantPgVectorRetrievalProvider:
@@ -137,17 +146,15 @@ class TenantPgVectorRetrievalProvider:
         if not blocks:
             return RetrievalResult(blocks=[], fk_added=[])
         all_blocks = self._retrieve_full_schema(db)
-        by_table = {block.table_name.lower(): block for block in all_blocks}
-        original_tables = {block.table_name.lower() for block in blocks}
+        by_table = {block.table_name: block for block in all_blocks}
+        original_tables = {block.table_name for block in blocks}
 
         neighbor_tables: set[str] = set()
         for block in blocks:
-            for match in _FK_REF_PATTERN.findall(block.ddl_text):
-                neighbor_tables.add(match.lower())
+            neighbor_tables |= _referenced_tables(block.ddl_text)
         for candidate in all_blocks:
-            refs = {m.lower() for m in _FK_REF_PATTERN.findall(candidate.ddl_text)}
-            if refs & original_tables:
-                neighbor_tables.add(candidate.table_name.lower())
+            if _referenced_tables(candidate.ddl_text) & original_tables:
+                neighbor_tables.add(candidate.table_name)
 
         expanded_names = sorted(neighbor_tables - original_tables)
         added_blocks = [by_table[name] for name in expanded_names if name in by_table]
@@ -212,14 +219,10 @@ def _retrieve_full_schema(db: str) -> list[DDLBlock]:
                 """,
                 (db,),
             )
-            rows = cursor.fetchall()
+            table_names = [row["table_name"] for row in cursor.fetchall()]
         blocks = [
-            DDLBlock(
-                schema_name=db,
-                table_name=row["table_name"],
-                ddl_text=table_ddl(connection, db, row["table_name"]),
-            )
-            for row in rows
+            DDLBlock(schema_name=db, table_name=table_name, ddl_text=ddl)
+            for table_name, ddl in table_ddls(connection, db, table_names).items()
         ]
     logger.info(
         "full_schema_results db=%s tables=%d context_characters=%d",

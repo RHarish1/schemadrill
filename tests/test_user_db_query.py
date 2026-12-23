@@ -190,6 +190,33 @@ def test_tenant_retrieval_fk_expansion(monkeypatch):
     assert res.fk_added == ["public.users"]
 
 
+def test_tenant_fk_expansion_follows_quoted_names_in_both_directions(monkeypatch):
+    def block(name, ddl_text):
+        return DDLBlock(schema_name="public", table_name=name, ddl_text=ddl_text)
+
+    orders = block("Orders", 'FOREIGN KEY ("userId") REFERENCES "User Accounts"(id)')
+    blocks = [
+        orders,
+        block("User Accounts", 'CREATE TABLE public."User Accounts" (id int);'),
+        # A different table from "Orders", so a key pointing here is not a link to it.
+        block("orders", "CREATE TABLE public.orders (id int);"),
+        block("lowercase_link", "FOREIGN KEY (order_id) REFERENCES orders(id)"),
+        block("say", 'FOREIGN KEY (order_id) REFERENCES public."Orders"(id)'),
+        # Stored before names were quoted. It must keep working until it expires.
+        block("older", "FOREIGN KEY (order_id) REFERENCES Orders(id)"),
+    ]
+    monkeypatch.setattr(
+        TenantPgVectorRetrievalProvider, "_retrieve_full_schema", lambda self, db: blocks
+    )
+    provider = TenantPgVectorRetrievalProvider(
+        Settings(_env_file=None), connection_id="c1", user_id="u1"
+    )
+
+    result = provider._expand_fks([orders], "public")
+
+    assert result.fk_added == ["public.User Accounts", "public.older", "public.say"]
+
+
 # ---------------------------------------------------------------------------
 # 2. Query Path: Validation, Tier Rule, Concurrency, Errors, Stale Hints
 # ---------------------------------------------------------------------------

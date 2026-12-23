@@ -95,23 +95,22 @@ def test_full_schema_retrieval_does_not_embed(monkeypatch):
         def cursor(self, row_factory=None):
             return FullSchemaCursor([], [])
 
-        def execute(self, query, params):
-            if "information_schema.columns" in query:
-                rows = [("id", "integer", "NO")]
-            else:
-                rows = []
-            return type("Result", (), {"fetchall": lambda self: rows})()
-
     @contextmanager
     def connection():
         yield FullSchemaConnection([], [])
 
     monkeypatch.setattr("app.retrieval.readonly_connection", connection)
+    monkeypatch.setattr(
+        "app.retrieval.table_ddls", lambda _, db, names: {name: f"{db}.{name}" for name in names}
+    )
     monkeypatch.setattr("app.retrieval.embed_query", lambda _: pytest.fail("embedding called"))
 
     result = _retrieve_full_schema("chinook")
 
-    assert [block.table_name for block in result] == ["album", "artist"]
+    assert [(block.table_name, block.ddl_text) for block in result] == [
+        ("album", "chinook.album"),
+        ("artist", "chinook.artist"),
+    ]
 
 
 def test_enabled_expansion_adds_outgoing_fk_neighbor(monkeypatch):

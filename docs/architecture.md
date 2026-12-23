@@ -104,10 +104,10 @@ Table embeddings are created here, not while answering questions.
 ```mermaid
 flowchart LR
     subgraph Demo["Demo schemas: run by hand or in CI"]
-        CLI["python -m ingest.schema_ingest SCHEMA"] --> D1["table_ddl()"] --> E1["embed_passage()"] --> SE[("schema_embeddings")]
+        CLI["python -m ingest.schema_ingest SCHEMA"] --> D1["table_ddls()"] --> E1["embed_passage()"] --> SE[("schema_embeddings")]
     end
     subgraph User["User databases: during the API request"]
-        REQ["POST /api/connections<br/>or reingest"] --> CHK["validate URL, host, role"] --> D2["table_ddl()<br/>from the user's DB"] --> E2["embed_passage()"] --> TSE[("tenant_schema_embeddings<br/>in SchemaDrill's DB")]
+        REQ["POST /api/connections<br/>or reingest"] --> CHK["validate URL, host, role"] --> D2["table_ddls()<br/>from the user's DB"] --> E2["embed_passage()"] --> TSE[("tenant_schema_embeddings<br/>in SchemaDrill's DB")]
     end
 ```
 

@@ -1,4 +1,5 @@
 import time
+from typing import NamedTuple
 from uuid import UUID
 
 import psycopg
@@ -7,9 +8,46 @@ from pgvector.psycopg import register_vector
 from app.config import Settings, get_settings
 from app.connections.validate import DatabaseTimeoutError
 from app.embedding import embed_passage
-from app.schema import table_ddl
+from app.schema import table_ddls
 
 MAX_DDL_SIZE_BYTES = 32 * 1024  # 32 KB per table DDL cap
+
+
+class TableDefinition(NamedTuple):
+    schema_name: str
+    table_name: str
+    ddl: str
+
+
+def read_table_definitions(
+    user_conn: psycopg.Connection, schemas: list[str], settings: Settings
+) -> list[TableDefinition]:
+    """Describe every table the role can read, up to MAX_TABLES_PER_CONNECTION."""
+    max_tables = settings.max_tables_per_connection
+    definitions: list[TableDefinition] = []
+    for schema_name in schemas:
+        rows = user_conn.execute(
+            """
+            SELECT c.relname
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = %s
+              AND c.relkind IN ('r', 'p')
+              AND has_table_privilege(current_user, c.oid, 'SELECT')
+            ORDER BY c.relname
+            """,
+            (schema_name,),
+        ).fetchall()
+        tables = [row[0] for row in rows]
+        if len(definitions) + len(tables) > max_tables:
+            raise ValueError(
+                f"Schema exceeds maximum table limit ({max_tables} tables per connection)."
+            )
+        for table_name, ddl in table_ddls(user_conn, schema_name, tables).items():
+            # Cut by bytes, and drop a character that the cut would split.
+            capped = ddl.encode("utf-8")[:MAX_DDL_SIZE_BYTES].decode("utf-8", errors="ignore")
+            definitions.append(TableDefinition(schema_name, table_name, capped))
+    return definitions
 
 
 def ingest_user_schemas(
@@ -29,71 +67,29 @@ def ingest_user_schemas(
     """
     settings = settings or get_settings()
     deadline = time.monotonic() + settings.ingest_deadline_seconds
-    max_tables = settings.max_tables_per_connection
 
     register_vector(admin_conn)
+    definitions = read_table_definitions(user_conn, schemas, settings)
+    # Embedding can outlast the idle-in-transaction timeout set on this connection, and the user's
+    # database would then close it. Nothing more is read, so end the transaction now.
+    user_conn.commit()
 
-    total_tables_ingested = 0
-
-    # Query all readable tables across target schemas from user_conn
-    with user_conn.cursor() as user_cur:
-        for schema_name in schemas:
-            if time.monotonic() > deadline:
-                raise DatabaseTimeoutError(
-                    f"Schema ingestion timed out after {settings.ingest_deadline_seconds} seconds.",
-                    code="user_db_timeout",
-                )
-
-            user_cur.execute(
-                """
-                SELECT c.relname
-                FROM pg_class c
-                JOIN pg_namespace n ON n.oid = c.relnamespace
-                WHERE n.nspname = %s
-                  AND c.relkind IN ('r', 'p')
-                  AND has_table_privilege(current_user, c.oid, 'SELECT')
-                ORDER BY c.relname
-                """,
-                (schema_name,),
+    for definition in definitions:
+        if time.monotonic() > deadline:
+            raise DatabaseTimeoutError(
+                f"Schema ingestion timed out after {settings.ingest_deadline_seconds}s.",
+                code="user_db_timeout",
             )
-            tables = [r[0] for r in user_cur.fetchall()]
-
-            for table_name in tables:
-                if total_tables_ingested >= max_tables:
-                    raise ValueError(
-                        f"Schema exceeds maximum table limit ({max_tables} tables per connection)."
-                    )
-
-                if time.monotonic() > deadline:
-                    raise DatabaseTimeoutError(
-                        f"Schema ingestion timed out after {settings.ingest_deadline_seconds}s.",
-                        code="user_db_timeout",
-                    )
-
-                # Generate DDL using user_conn
-                ddl = table_ddl(user_conn, schema_name, table_name)
-                if len(ddl.encode("utf-8")) > MAX_DDL_SIZE_BYTES:
-                    # Truncate DDL if excessively large to avoid abuse
-                    ddl = ddl[:MAX_DDL_SIZE_BYTES]
-
-                # Generate embedding
-                embedding = embed_passage(ddl)
-
-                # Store embedding in admin_conn
-                with admin_conn.cursor() as admin_cur:
-                    admin_cur.execute(
-                        """
-                        INSERT INTO public.tenant_schema_embeddings
-                          (connection_id, user_id, schema_name, table_name, ddl, embedding)
-                        VALUES (%s, %s, %s, %s, %s, %s)
-                        ON CONFLICT (connection_id, schema_name, table_name)
-                        DO UPDATE SET
-                          ddl = EXCLUDED.ddl,
-                          embedding = EXCLUDED.embedding
-                        """,
-                        (str(connection_id), user_id, schema_name, table_name, ddl, embedding),
-                    )
-
-                total_tables_ingested += 1
-
-    return total_tables_ingested
+        admin_conn.execute(
+            """
+            INSERT INTO public.tenant_schema_embeddings
+              (connection_id, user_id, schema_name, table_name, ddl, embedding)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            ON CONFLICT (connection_id, schema_name, table_name)
+            DO UPDATE SET
+              ddl = EXCLUDED.ddl,
+              embedding = EXCLUDED.embedding
+            """,
+            (str(connection_id), user_id, *definition, embed_passage(definition.ddl)),
+        )
+    return len(definitions)

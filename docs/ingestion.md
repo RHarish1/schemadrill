@@ -27,7 +27,8 @@ own database.
 
 ## What gets embedded
 
-`table_ddl()` in `app/schema.py` builds the text. Example for the Chinook `track` table:
+`table_ddls()` in `app/schema.py` builds the text for all of a schema's tables in three queries, however
+many tables there are. Example for the Chinook `track` table:
 
 ```sql
 CREATE TABLE chinook.track (
@@ -49,6 +50,9 @@ CREATE TABLE chinook.track (
 Foreign keys come from `pg_catalog.pg_constraint`, because `information_schema` hides them from
 roles that only have `SELECT`. A foreign key is left out when the role can't read the referenced
 table. The referenced table name is not schema-qualified.
+
+Names are quoted only where PostgreSQL needs it, such as `"createdAt"` or `"order"`, so the model can
+copy them as they are.
 
 ## The embedding model
 
@@ -103,9 +107,12 @@ sequenceDiagram
     S->>C: delete expired connections, mark stale runs failed
     S->>C: lock this user, check connection limit, INSERT status 'running', COMMIT
     S->>U: connect (TLS, read-only transaction), verify role
-    loop each selected schema, each readable table
-        S->>U: read columns and foreign keys
-        S->>S: build DDL, embed_passage()
+    loop each selected schema
+        S->>U: list readable tables, then read all their columns and foreign keys
+    end
+    S->>U: end the transaction, so slow embedding can't hit its idle timeout
+    loop each table
+        S->>S: embed_passage()
         S->>C: upsert row (not committed yet)
     end
     S->>C: UPDATE status 'ready', COMMIT with all rows
@@ -144,9 +151,9 @@ created. Success resets the expiry.
 
 | Limit | Setting | Default | When exceeded |
 | --- | --- | --- | --- |
-| Total time | `INGEST_DEADLINE_SECONDS` | 60 s | `504 user_db_timeout`. Checked between tables, so one slow step can overrun it |
+| Total time | `INGEST_DEADLINE_SECONDS` | 60 s | `504 user_db_timeout`. Checked between embeddings, so one slow step can overrun it |
 | Tables per connection | `MAX_TABLES_PER_CONNECTION` | 200 | Generic `500 Connection operation failed` |
-| DDL per table | `MAX_DDL_SIZE_BYTES` (constant) | 32 KB | Silently truncated. The check counts bytes but the cut counts characters |
+| DDL per table | `MAX_DDL_SIZE_BYTES` (constant) | 32 KB | Silently truncated |
 | Statement time on the user's DB | `USER_DB_STATEMENT_TIMEOUT_MS` | 15 s | Ingestion fails |
 | Connections per user | `MAX_CONNECTIONS_PER_USER` | 3 | `409 connection_limit` |
 | Create, re-ingest, delete calls | `CONNECTION_MUTATION_LIMIT` | 10 per minute, shared | `429` |
@@ -192,5 +199,4 @@ Confirmed by running the code against a local PostgreSQL, unless noted. Not fixe
 | The stale-run check uses `created_at`, not the start of the run | If the reaper runs while a connection older than 5 minutes is re-ingesting, it is shown as `failed` until that run finishes |
 | Exceeding the table limit raises a plain `ValueError` | The user sees a generic `500`, not the reason |
 | Failed connections count toward the limit | Three failed attempts block new ones until they are disconnected or expire |
-| DDL truncation counts characters (read from the code) | Text with multi-byte characters can exceed 32 KB |
 | The demo command never deletes | Rows for dropped tables can still be retrieved |

@@ -1,4 +1,4 @@
-"""Foreign-key lookups against real PostgreSQL, as a role that only has SELECT.
+"""Table definitions and foreign keys from real PostgreSQL, as a role that only has SELECT.
 
 Fake cursors can't reproduce PostgreSQL's privilege rules: information_schema hides foreign
 keys from SELECT-only roles without raising an error. Set TEST_DATABASE_ADMIN_URL to a
@@ -13,7 +13,7 @@ import pytest
 
 from app.models import DDLBlock
 from app.retrieval import _retrieve_with_fk_expansion
-from app.schema import table_ddl
+from app.schema import table_ddls
 
 ADMIN_URL = os.environ.get("TEST_DATABASE_ADMIN_URL")
 pytestmark = pytest.mark.skipif(not ADMIN_URL, reason="TEST_DATABASE_ADMIN_URL is not set")
@@ -34,10 +34,12 @@ CREATE TABLE fk_test.event (event_id int, product_id int REFERENCES fk_test.prod
 CREATE TABLE fk_test.target (id int PRIMARY KEY) PARTITION BY RANGE (id);
 CREATE TABLE fk_test.target_1 PARTITION OF fk_test.target FOR VALUES FROM (0) TO (10);
 CREATE TABLE fk_test.pointer (target_id int REFERENCES fk_test.target);
+CREATE TABLE fk_test."Mixed Case" ("userId" int PRIMARY KEY, "order" text, plain int);
+CREATE TABLE fk_test."a ""b"" c" ("ownerId" int REFERENCES fk_test."Mixed Case");
 CREATE ROLE fk_test_reader NOLOGIN;
 GRANT USAGE ON SCHEMA fk_test TO fk_test_reader;
 GRANT SELECT ON fk_test.account, fk_test.product, fk_test.item, fk_test.event,
-  fk_test.target, fk_test.pointer TO fk_test_reader;
+  fk_test.target, fk_test.pointer, fk_test."Mixed Case", fk_test."a ""b"" c" TO fk_test_reader;
 """
 
 
@@ -57,7 +59,7 @@ def _foreign_key_lines(ddl: str) -> list[str]:
 
 
 def test_select_only_role_sees_foreign_keys_with_columns_paired(reader):
-    ddl = table_ddl(reader, "fk_test", "item")
+    ddl = table_ddls(reader, "fk_test", ["item"])["item"]
 
     # The two-column key is one line with matching column order. The key pointing at a table
     # the role can't read is left out.
@@ -68,12 +70,60 @@ def test_select_only_role_sees_foreign_keys_with_columns_paired(reader):
 
 
 def test_partitioned_tables_list_each_foreign_key_once(reader):
-    assert _foreign_key_lines(table_ddl(reader, "fk_test", "event")) == [
+    ddls = table_ddls(reader, "fk_test", ["event", "pointer"])
+
+    assert _foreign_key_lines(ddls["event"]) == [
         "FOREIGN KEY (product_id) REFERENCES product(product_id)"
     ]
-    assert _foreign_key_lines(table_ddl(reader, "fk_test", "pointer")) == [
-        "FOREIGN KEY (target_id) REFERENCES target(id)"
+    assert _foreign_key_lines(ddls["pointer"]) == ["FOREIGN KEY (target_id) REFERENCES target(id)"]
+
+
+def test_names_are_quoted_only_where_postgres_needs_it(reader):
+    names = ['a "b" c', "Mixed Case", "product"]
+    ddls = table_ddls(reader, "fk_test", names)
+
+    assert list(ddls) == names
+    assert ddls["Mixed Case"] == (
+        'CREATE TABLE fk_test."Mixed Case" (\n'
+        '  "userId" integer NOT NULL,\n'
+        '  "order" text,\n'
+        "  plain integer\n"
+        ");"
+    )
+    assert ddls["product"] == "CREATE TABLE fk_test.product (\n  product_id integer NOT NULL\n);"
+    assert _foreign_key_lines(ddls['a "b" c']) == [
+        'FOREIGN KEY ("ownerId") REFERENCES "Mixed Case"("userId")'
     ]
+    # The text has to run as it is, because the model copies names from it.
+    reader.execute('SELECT "userId", "order", plain FROM fk_test."Mixed Case"')
+
+
+def test_reading_many_tables_takes_as_many_queries_as_reading_one():
+    class CountingConnection:
+        def __init__(self, connection):
+            self.connection, self.queries = connection, 0
+
+        def execute(self, *args):
+            self.queries += 1
+            return self.connection.execute(*args)
+
+    with psycopg.connect(ADMIN_URL) as connection:
+        try:
+            connection.execute("CREATE SCHEMA bulk_test")
+            names = [f"t{number}" for number in range(50)]
+            for name in names:
+                connection.execute(f"CREATE TABLE bulk_test.{name} (id int, {name}_value text)")
+            one, many = CountingConnection(connection), CountingConnection(connection)
+
+            single = table_ddls(one, "bulk_test", ["t7"])
+            ddls = table_ddls(many, "bulk_test", names)
+        finally:
+            connection.rollback()
+
+    assert one.queries == many.queries == 3
+    assert list(ddls) == names
+    assert ddls["t7"] == single["t7"]
+    assert all(f"{name}_value text" in ddls[name] for name in names)
 
 
 def test_select_only_role_expands_along_foreign_keys(reader, monkeypatch):
