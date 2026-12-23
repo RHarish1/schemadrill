@@ -59,8 +59,8 @@ The [code tour](docs/code-tour.md) follows a question, and then a new connection
 
 An answer counts as right when its rows match the reference answer's rows. SQL that merely runs doesn't count.
 
-The biggest limit I know of: the app shows the model 6 tables per question. On BIRD, that leaves out a needed table for 76
-of the 500. That's what I'm fixing next.
+One limit I already know of: the app shows the model 6 tables per question. On BIRD, that leaves out a needed table for 76 of
+the 500. The full BIRD run will show what else to fix, and what to fix first.
 
 Every deploy also has to answer [5 Chinook questions](evaluation/chinook/cases.json) through the real Gemini and get them all
 right. That catches a broken deploy. It says little about accuracy.

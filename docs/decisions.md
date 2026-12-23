@@ -50,8 +50,8 @@ longer (estimated from the text's length). So picking 6 saves almost nothing the
 the 500 questions. With 10 it would be 4. A retry doesn't help either, because [`build_pipeline_stages()`](../app/pipeline.py)
 searches once per question.
 
-It should pay off on databases with hundreds of tables. For small ones, I should send everything. That's what I'll
-[fix next](roadmap.md), once BIRD has given me a starting score.
+It should pay off on databases with hundreds of tables. For small ones, I should send everything. It's on the
+[roadmap](roadmap.md).
 
 ### Why can the model say "that's off-topic"?
 
@@ -234,8 +234,10 @@ no such limit.
 
 ### What would I change first?
 
-1. **Send small databases whole.** See [why 6 tables](#why-6-tables-and-was-that-a-good-idea).
-2. **Find out what it can handle.** I know how it behaves when a server dies. I don't know how many questions per second it
+1. **Find out why wrong answers are wrong.** The BIRD score is pending. Once it's there, I'll sort the misses by cause before I
+   change anything.
+2. **Send small databases whole.** See [why 6 tables](#why-6-tables-and-was-that-a-good-idea).
+3. **Find out what it can handle.** I know how it behaves when a server dies. I don't know how many questions per second it
    answers.
-3. **Create tables before the app starts.** [`ensure_tenant_schema()`](../app/tenant.py) creates them when they're first needed,
+4. **Create tables before the app starts.** [`ensure_tenant_schema()`](../app/tenant.py) creates them when they're first needed,
    so the app has to run as their owner. A migration step would let it run with less.
