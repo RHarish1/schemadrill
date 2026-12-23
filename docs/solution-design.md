@@ -105,14 +105,14 @@ status were not built.
 | String missing in this tab | `403 db_credentials_required` | Reconnect |
 | Host not found or unreachable | `503 user_db_unreachable` | Retry |
 | Timeout | `504 user_db_timeout` | Retry |
-| Connection expired | `409 schema_stale` | Re-ingest, which **currently fails**; see below |
+| Connection expired | `409 schema_stale` | Re-ingest |
 | Gemini rejected the key | `403 invalid_llm_key` | Drops the key, opens settings |
 | Gemini quota | `429` | Wait, or change model or key |
 | Gemini unavailable | `503` after retries and fallback | Try again later |
 
 - Database failures are recognized from error text ("timeout", "password authentication failed",
   "role"), not from SQLSTATE codes as first planned. Other text is reported as unreachable.
-- **Known problem:** re-ingesting an expired connection deletes it and returns 404
+- An expired connection may already have been cleaned up, and re-ingesting it then returns 404
   ([details](ingestion.md#known-problems)).
 
 **Not built:** stored health states such as `needs_reconnect`, a "check connection" button,
@@ -138,18 +138,19 @@ Full description, limits and known problems: **[ingestion.md](ingestion.md)**.
 
 | Topic | Planned | Built | Why |
 | --- | --- | --- | --- |
-| Code | Reuse `ingest/schema_ingest.py` | Separate `app/connections/ingest.py`; shared `table_ddls()` and `embed_passage()` | Needs deadlines, caps and two databases |
+| Code | Reuse `ingest/schema_ingest.py` | Separate `app/connections/ingest.py`; shared `table_ddls()` and `embed_passage()` | Needs caps, a queue and two databases |
 | Storage | `connection_id` on `schema_embeddings` | Separate `tenant_schema_embeddings` | Keeps the serving role off tenant data |
-| When | Background job with an `indexing` state | During the request, with a 60 s deadline | No job system. The request already holds the credentials |
-| Table limit | For example 500 | 200 | Must finish within the deadline |
+| When | Background job with an `indexing` state | The request reads the tables, a background job embeds them | Only the request has the credentials, so nothing that needs them can wait |
+| Queue | Not specified | A PostgreSQL table with `SKIP LOCKED` and leases | No extra service, and the connection and its job are saved in one transaction |
+| Table limit | For example 500 | 200 | Limits the cost per user |
 | Drift | Hash the schema, re-embed only changes | Full rebuild on re-ingest, 24-hour expiry, and a hint after missing-table or missing-column errors | Simpler |
 | Batching | Embed in batches | One table at a time | Not needed at this size |
 | Contents | Primary keys and optional comments too | Columns, types, `NOT NULL` and foreign keys | Not built |
 
 - Only structure is embedded and sent to the model, never rows. The connections dialog says the
   structure is stored and that schema text goes to the LLM.
-- **Trade-off of running in the request:** a slow or large schema fails outright, and the user
-  waits. The background job remains the fix if larger schemas are needed.
+- **Trade-off of a worker inside the app server:** embedding shares the CPU with questions. A separate
+  worker service would fix that, at the cost of more to deploy.
 
 ## 7. CSV and PDF export (shipped in v0.7.0)
 

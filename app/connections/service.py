@@ -1,11 +1,13 @@
 import datetime
 import logging
 from dataclasses import dataclass
+from uuid import UUID
 
 import psycopg
 
 from app.config import Settings, get_settings
-from app.connections.ingest import ingest_user_schemas
+from app.connections.ingest import TableDefinition, read_table_definitions
+from app.connections.jobs import MAX_ATTEMPTS, IngestInProgressError, add_job
 from app.connections.validate import (
     CredentialsError,
     ParsedConnectionInfo,
@@ -56,37 +58,80 @@ class TenantConnectionSummary:
     created_at: datetime.datetime
     is_expired: bool
     needs_credentials: bool = True
+    job_id: str | None = None  # The unfinished ingestion job, if there is one.
+
+
+@dataclass(frozen=True)
+class IngestJobSummary:
+    id: str
+    connection_id: str
+    status: str
+    tables_done: int
+    tables_total: int
+    attempt: int
+    max_attempts: int
+    error_code: str | None
+    created_at: datetime.datetime
+    finished_at: datetime.datetime | None
+
+    @property
+    def is_active(self) -> bool:
+        return self.status in ("queued", "running")
+
+
+_SUMMARY_COLUMNS = """
+    id, label, host, database, role_name, schemas, ingest_status, table_count, ingested_at,
+    expires_at, created_at, expires_at <= now() AS is_expired, true AS needs_credentials,
+    (SELECT job.id::text FROM public.ingest_jobs AS job
+     WHERE job.connection_id = tenant_connections.id AND job.status IN ('queued', 'running'))
+"""
+
+
+def _summary(row: tuple) -> TenantConnectionSummary:
+    connection_id, *fields = row
+    return TenantConnectionSummary(str(connection_id), *fields)
+
+
+def _require_uuid(value: str, not_found: str) -> None:
+    try:
+        UUID(value)
+    except ValueError as error:
+        raise ConnectionNotFoundError(not_found) from error
 
 
 def reap_expired_and_stale_connections(settings: Settings | None = None) -> None:
     """
     On startup and opportunistically before mutations:
-    - Delete expired connections (expires_at < now()). Tenant_schema_embeddings cascade.
-    - Mark stale 'running' rows older than 5 minutes as 'failed'.
+    - Mark 'running' connections without an unfinished job as 'failed'. Servers from before the job
+      queue ingested inside the request and could leave these behind.
+    - Delete expired connections. Embeddings and jobs cascade. A running one is being re-ingested,
+      so it stays until its job ends.
     """
     settings = settings or get_settings()
     try:
         with psycopg.connect(settings.control_plane_database_url, autocommit=True) as conn:
             with conn.cursor() as cur:
-                # 1. Delete expired
-                cur.execute(
-                    """
-                    DELETE FROM public.tenant_connections
-                    WHERE expires_at < now()
-                    """
-                )
-                deleted = cur.rowcount
-
-                # 2. Mark stale running as failed
                 cur.execute(
                     """
                     UPDATE public.tenant_connections
                     SET ingest_status = 'failed'
                     WHERE ingest_status = 'running'
                       AND created_at < now() - interval '5 minutes'
+                      AND NOT EXISTS (
+                        SELECT 1 FROM public.ingest_jobs AS job
+                        WHERE job.connection_id = tenant_connections.id
+                          AND job.status IN ('queued', 'running')
+                      )
                     """
                 )
                 updated = cur.rowcount
+                cur.execute(
+                    """
+                    DELETE FROM public.tenant_connections
+                    WHERE expires_at < now() AND ingest_status <> 'running'
+                    """
+                )
+                deleted = cur.rowcount
                 if deleted > 0 or updated > 0:
                     logger.info(
                         "Reaped connections: deleted %d expired, marked %d stale running as failed",
@@ -111,13 +156,59 @@ def inspect_connection(
         return inspect_user_database(user_conn)
 
 
-def create_and_ingest_connection(
+def _check_connection_limit(
+    connection: psycopg.Connection,
+    user_id: str,
+    settings: Settings,
+    *,
+    excluding: str | None = None,
+) -> None:
+    """Failed and expired connections don't count, so re-ingesting one checks the limit again."""
+    count = connection.execute(
+        """
+        SELECT count(*)
+        FROM public.tenant_connections
+        WHERE user_id = %s
+          AND id IS DISTINCT FROM %s::uuid
+          AND (ingest_status = 'running' OR (ingest_status = 'ready' AND expires_at > now()))
+        """,
+        (user_id, excluding),
+    ).fetchone()[0]
+    if count >= settings.max_connections_per_user:
+        raise ConnectionLimitError(
+            f"Maximum limit of {settings.max_connections_per_user} connections reached. "
+            "Delete an existing connection to add a new one."
+        )
+
+
+def _lock_user(connection: psycopg.Connection, user_id: str) -> None:
+    """Make this user's other requests wait until this transaction ends.
+
+    Without it, simultaneous requests can all count 2 connections and all add a third.
+    """
+    connection.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended('tenant_connections:' || %s::text, 0))",
+        (user_id,),
+    )
+
+
+def _read_definitions(
+    info: ParsedConnectionInfo, schemas: list[str], settings: Settings
+) -> list[TableDefinition]:
+    """The only step of ingestion that uses the connection string."""
+    with connect_user_db(info, settings=settings) as user_conn:
+        verify_readonly_role(user_conn, info.user, schemas, database=info.database)
+        return read_table_definitions(user_conn, schemas, settings)
+
+
+def start_connection(
     user_id: str,
     label: str,
     schemas: list[str],
     info: ParsedConnectionInfo,
     settings: Settings | None = None,
 ) -> TenantConnectionSummary:
+    """Read the user's tables, then save the connection together with a job to embed them."""
     settings = settings or get_settings()
     reap_expired_and_stale_connections(settings)
 
@@ -126,114 +217,35 @@ def create_and_ingest_connection(
             "At least one schema must be selected for ingestion", code="db_credentials_rejected"
         )
 
-    # Check connection count limit
+    # Checked first without the lock, so a full account doesn't wake the user's database.
     with psycopg.connect(settings.control_plane_database_url) as admin_conn:
-        with admin_conn.cursor() as cur:
-            # Without this lock, simultaneous requests can all count 2 and all insert a third.
-            # It is per user, and the commit below releases it before ingestion starts.
-            cur.execute(
-                "SELECT pg_advisory_xact_lock("
-                "hashtextextended('tenant_connections:' || %s::text, 0))",
-                (user_id,),
-            )
-            cur.execute(
-                """
-                SELECT count(*)::int
-                FROM public.tenant_connections
-                WHERE user_id = %s AND expires_at > now()
-                """,
-                (user_id,),
-            )
-            count = cur.fetchone()[0]
-            if count >= settings.max_connections_per_user:
-                raise ConnectionLimitError(
-                    f"Maximum limit of {settings.max_connections_per_user} connections reached. "
-                    "Delete an existing connection to add a new one."
-                )
+        _check_connection_limit(admin_conn, user_id, settings)
 
-            # Insert initial connection row in 'running' status
-            expires_at = datetime.datetime.now(datetime.UTC) + datetime.timedelta(
-                hours=settings.connection_ttl_hours
-            )
-            cur.execute(
-                """
-                INSERT INTO public.tenant_connections (
-                  user_id, label, host, database, role_name, schemas,
-                  ingest_status, table_count, expires_at
-                )
-                VALUES (%s, %s, %s, %s, %s, %s, 'running', 0, %s)
-                RETURNING id, created_at
-                """,
-                (user_id, label, info.host, info.database, info.user, schemas, expires_at),
-            )
-            row = cur.fetchone()
-            conn_id = row[0]
-            created_at = row[1]
-        admin_conn.commit()
+    definitions = _read_definitions(info, schemas, settings)
 
-    # Now perform ingestion
-    try:
-        with connect_user_db(info, settings=settings) as user_conn:
-            verify_readonly_role(user_conn, info.user, schemas, database=info.database)
-            with psycopg.connect(settings.control_plane_database_url) as admin_conn:
-                table_count = ingest_user_schemas(
-                    admin_conn=admin_conn,
-                    user_conn=user_conn,
-                    connection_id=conn_id,
-                    user_id=user_id,
-                    schemas=schemas,
-                    settings=settings,
-                )
-                now = datetime.datetime.now(datetime.UTC)
-                with admin_conn.cursor() as cur:
-                    cur.execute(
-                        """
-                        UPDATE public.tenant_connections
-                        SET ingest_status = 'ready',
-                            table_count = %s,
-                            ingested_at = %s
-                        WHERE id = %s
-                        """,
-                        (table_count, now, conn_id),
-                    )
-                admin_conn.commit()
-
-        return TenantConnectionSummary(
-            id=str(conn_id),
-            label=label,
-            host=info.host,
-            database=info.database,
-            role_name=info.user,
-            schemas=schemas,
-            ingest_status="ready",
-            table_count=table_count,
-            ingested_at=now,
-            expires_at=expires_at,
-            created_at=created_at,
-            is_expired=False,
-            needs_credentials=True,
-        )
-    except Exception:
-        # Mark as failed and delete partial embeddings
-        with psycopg.connect(settings.control_plane_database_url) as admin_conn:
-            with admin_conn.cursor() as cur:
-                cur.execute(
-                    """
-                    UPDATE public.tenant_connections
-                    SET ingest_status = 'failed'
-                    WHERE id = %s
-                    """,
-                    (conn_id,),
-                )
-                cur.execute(
-                    """
-                    DELETE FROM public.tenant_schema_embeddings
-                    WHERE connection_id = %s
-                    """,
-                    (conn_id,),
-                )
-            admin_conn.commit()
-        raise
+    with psycopg.connect(settings.control_plane_database_url) as admin_conn:
+        _lock_user(admin_conn, user_id)
+        _check_connection_limit(admin_conn, user_id, settings)
+        connection_id = admin_conn.execute(
+            """
+            INSERT INTO public.tenant_connections (
+              user_id, label, host, database, role_name, schemas, ingest_status, expires_at
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, 'running', now() + make_interval(hours => %s))
+            RETURNING id
+            """,
+            (
+                user_id,
+                label,
+                info.host,
+                info.database,
+                info.user,
+                schemas,
+                settings.connection_ttl_hours,
+            ),
+        ).fetchone()[0]
+        add_job(admin_conn, connection_id, user_id, definitions)
+        return _load_connection(admin_conn, str(connection_id), user_id)
 
 
 def list_connections(
@@ -241,40 +253,30 @@ def list_connections(
 ) -> list[TenantConnectionSummary]:
     settings = settings or get_settings()
     reap_expired_and_stale_connections(settings)
-    now = datetime.datetime.now(datetime.UTC)
-
     with psycopg.connect(settings.control_plane_database_url) as conn:
         with conn.cursor() as cur:
             cur.execute(
-                """
-                SELECT id, label, host, database, role_name, schemas, ingest_status,
-                       table_count, ingested_at, expires_at, created_at
+                f"""
+                SELECT {_SUMMARY_COLUMNS}
                 FROM public.tenant_connections
                 WHERE user_id = %s
                 ORDER BY created_at DESC
                 """,
                 (user_id,),
             )
-            rows = cur.fetchall()
+            return [_summary(row) for row in cur.fetchall()]
 
-    return [
-        TenantConnectionSummary(
-            id=str(r[0]),
-            label=r[1],
-            host=r[2],
-            database=r[3],
-            role_name=r[4],
-            schemas=r[5],
-            ingest_status=r[6],
-            table_count=r[7],
-            ingested_at=r[8],
-            expires_at=r[9],
-            created_at=r[10],
-            is_expired=r[9] <= now,
-            needs_credentials=True,
-        )
-        for r in rows
-    ]
+
+def _load_connection(
+    connection: psycopg.Connection, connection_id: str, user_id: str
+) -> TenantConnectionSummary:
+    row = connection.execute(
+        f"SELECT {_SUMMARY_COLUMNS} FROM public.tenant_connections WHERE id = %s AND user_id = %s",
+        (connection_id, user_id),
+    ).fetchone()
+    if row is None:
+        raise ConnectionNotFoundError("Connection not found")
+    return _summary(row)
 
 
 def get_connection(
@@ -283,170 +285,72 @@ def get_connection(
     settings: Settings | None = None,
 ) -> TenantConnectionSummary:
     """Load a connection by (id, user_id) without reaping, else raise ConnectionNotFoundError."""
-    from uuid import UUID
-
     settings = settings or get_settings()
-    try:
-        UUID(connection_id)
-    except ValueError as err:
-        raise ConnectionNotFoundError("Connection not found") from err
-
-    now = datetime.datetime.now(datetime.UTC)
+    _require_uuid(connection_id, "Connection not found")
     with psycopg.connect(settings.control_plane_database_url) as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT id, label, host, database, role_name, schemas, ingest_status,
-                       table_count, ingested_at, expires_at, created_at
-                FROM public.tenant_connections
-                WHERE id = %s AND user_id = %s
-                """,
-                (connection_id, user_id),
-            )
-            r = cur.fetchone()
-
-    if r is None:
-        raise ConnectionNotFoundError("Connection not found")
-
-    return TenantConnectionSummary(
-        id=str(r[0]),
-        label=r[1],
-        host=r[2],
-        database=r[3],
-        role_name=r[4],
-        schemas=r[5],
-        ingest_status=r[6],
-        table_count=r[7],
-        ingested_at=r[8],
-        expires_at=r[9],
-        created_at=r[10],
-        is_expired=r[9] <= now,
-        needs_credentials=True,
-    )
+        return _load_connection(conn, connection_id, user_id)
 
 
-def reingest_connection(
+def start_reingest(
     connection_id: str,
     user_id: str,
     info: ParsedConnectionInfo,
     settings: Settings | None = None,
 ) -> TenantConnectionSummary:
+    """Read the tables again and queue a job. The old embeddings stay until it succeeds.
+
+    This doesn't reap first, because that would delete the expired connection it should renew.
+    """
     settings = settings or get_settings()
-    reap_expired_and_stale_connections(settings)
-
-    # 1. Look up existing connection for this user_id
-    with psycopg.connect(settings.control_plane_database_url) as admin_conn:
-        with admin_conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT id, label, host, database, role_name, schemas, expires_at, created_at
-                FROM public.tenant_connections
-                WHERE id = %s AND user_id = %s
-                """,
-                (connection_id, user_id),
-            )
-            row = cur.fetchone()
-            if not row:
-                raise ConnectionNotFoundError("Connection not found")
-
-            (
-                conn_uuid,
-                label,
-                stored_host,
-                stored_db,
-                stored_role,
-                schemas,
-                expires_at,
-                created_at,
-            ) = row
-
-            # Verify host/database/role match stored row
-            if (
-                stored_host.lower() != info.host.lower()
-                or stored_db != info.database
-                or stored_role != info.user
-            ):
-                raise ConnectionMismatchError(
-                    "Provided credentials do not match stored connection host, database, or role."
-                )
-
-            # Mark status as running
-            cur.execute(
-                """
-                UPDATE public.tenant_connections
-                SET ingest_status = 'running'
-                WHERE id = %s
-                """,
-                (conn_uuid,),
-            )
-        admin_conn.commit()
-
-    # Ingest and atomically replace embeddings
-    try:
-        with connect_user_db(info, settings=settings) as user_conn:
-            verify_readonly_role(user_conn, info.user, schemas, database=info.database)
-            with psycopg.connect(settings.control_plane_database_url) as admin_conn:
-                # Delete existing embeddings in a transaction before inserting new ones
-                with admin_conn.cursor() as cur:
-                    cur.execute(
-                        """
-                        DELETE FROM public.tenant_schema_embeddings
-                        WHERE connection_id = %s
-                        """,
-                        (conn_uuid,),
-                    )
-                table_count = ingest_user_schemas(
-                    admin_conn=admin_conn,
-                    user_conn=user_conn,
-                    connection_id=conn_uuid,
-                    user_id=user_id,
-                    schemas=schemas,
-                    settings=settings,
-                )
-                now = datetime.datetime.now(datetime.UTC)
-                new_expires_at = now + datetime.timedelta(hours=settings.connection_ttl_hours)
-                with admin_conn.cursor() as cur:
-                    cur.execute(
-                        """
-                        UPDATE public.tenant_connections
-                        SET ingest_status = 'ready',
-                            table_count = %s,
-                            ingested_at = %s,
-                            expires_at = %s
-                        WHERE id = %s
-                        """,
-                        (table_count, now, new_expires_at, conn_uuid),
-                    )
-                admin_conn.commit()
-
-        return TenantConnectionSummary(
-            id=str(conn_uuid),
-            label=label,
-            host=stored_host,
-            database=stored_db,
-            role_name=stored_role,
-            schemas=schemas,
-            ingest_status="ready",
-            table_count=table_count,
-            ingested_at=now,
-            expires_at=new_expires_at,
-            created_at=created_at,
-            is_expired=False,
-            needs_credentials=True,
+    stored = get_connection(connection_id, user_id, settings)
+    if (
+        stored.host.lower() != info.host.lower()
+        or stored.database != info.database
+        or stored.role_name != info.user
+    ):
+        raise ConnectionMismatchError(
+            "Provided credentials do not match stored connection host, database, or role."
         )
-    except Exception:
-        with psycopg.connect(settings.control_plane_database_url) as admin_conn:
-            with admin_conn.cursor() as cur:
-                cur.execute(
-                    """
-                    UPDATE public.tenant_connections
-                    SET ingest_status = 'failed'
-                    WHERE id = %s
-                    """,
-                    (conn_uuid,),
-                )
-            admin_conn.commit()
-        raise
+    # Checked again below. Doing it here too avoids waking the user's database for nothing.
+    if stored.job_id is not None:
+        raise IngestInProgressError()
+
+    definitions = _read_definitions(info, stored.schemas, settings)
+
+    with psycopg.connect(settings.control_plane_database_url) as admin_conn:
+        _lock_user(admin_conn, user_id)
+        _check_connection_limit(admin_conn, user_id, settings, excluding=connection_id)
+        updated = admin_conn.execute(
+            """
+            UPDATE public.tenant_connections SET ingest_status = 'running'
+            WHERE id = %s AND user_id = %s
+            """,
+            (connection_id, user_id),
+        ).rowcount
+        if not updated:
+            raise ConnectionNotFoundError("Connection not found")
+        add_job(admin_conn, connection_id, user_id, definitions)
+        return _load_connection(admin_conn, connection_id, user_id)
+
+
+def get_ingest_job(job_id: str, user_id: str, settings: Settings | None = None) -> IngestJobSummary:
+    settings = settings or get_settings()
+    _require_uuid(job_id, "Ingestion job not found")
+    with psycopg.connect(settings.control_plane_database_url) as conn:
+        row = conn.execute(
+            """
+            SELECT id::text, connection_id::text, status, tables_done, tables_total,
+                   -- A queued job shows the attempt it is waiting for.
+                   least(attempts + (status = 'queued')::int, %(max)s), %(max)s::int,
+                   error_code, created_at, finished_at
+            FROM public.ingest_jobs
+            WHERE id = %(id)s AND user_id = %(user)s
+            """,
+            {"id": job_id, "user": user_id, "max": MAX_ATTEMPTS},
+        ).fetchone()
+    if row is None:
+        raise ConnectionNotFoundError("Ingestion job not found")
+    return IngestJobSummary(*row)
 
 
 def delete_connection(

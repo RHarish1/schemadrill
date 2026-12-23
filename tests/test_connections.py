@@ -405,16 +405,17 @@ def test_create_connection_success(monkeypatch):
         database="neondb",
         role_name="reader",
         schemas=["public"],
-        ingest_status="ready",
-        table_count=15,
-        ingested_at=now,
+        ingest_status="running",
+        table_count=0,
+        ingested_at=None,
         expires_at=now + datetime.timedelta(hours=24),
         created_at=now,
         is_expired=False,
         needs_credentials=True,
+        job_id="66666666-7777-8888-9999-000000000000",
     )
     monkeypatch.setattr(
-        "app.api.connections.create_and_ingest_connection", lambda *args, **kwargs: mock_summary
+        "app.api.connections.start_connection", lambda *args, **kwargs: mock_summary
     )
 
     with TestClient(app) as client:
@@ -423,11 +424,12 @@ def test_create_connection_success(monkeypatch):
             headers=headers,
             json={"label": "Production Read Replica", "schemas": ["public"]},
         )
-        assert resp.status_code == 200
+        assert resp.status_code == 202
+        assert resp.headers["Location"] == "/api/ingest-jobs/66666666-7777-8888-9999-000000000000"
         data = resp.json()
         assert data["id"] == "11111111-2222-3333-4444-555555555555"
-        assert data["table_count"] == 15
-        assert data["ingest_status"] == "ready"
+        assert data["job_id"] == "66666666-7777-8888-9999-000000000000"
+        assert data["ingest_status"] == "running"
         assert data["needs_credentials"] is True
 
 
@@ -445,7 +447,7 @@ def test_create_connection_limit_exceeded(monkeypatch):
     def _raise_limit(*args, **kwargs):
         raise ConnectionLimitError("Maximum limit of 3 connections reached.")
 
-    monkeypatch.setattr("app.api.connections.create_and_ingest_connection", _raise_limit)
+    monkeypatch.setattr("app.api.connections.start_connection", _raise_limit)
 
     with TestClient(app) as client:
         resp = client.post(
@@ -553,7 +555,7 @@ def test_reingest_connection_mismatch(monkeypatch):
             "Provided credentials do not match stored connection host, database, or role."
         )
 
-    monkeypatch.setattr("app.api.connections.reingest_connection", _raise_mismatch)
+    monkeypatch.setattr("app.api.connections.start_reingest", _raise_mismatch)
 
     with TestClient(app) as client:
         resp = client.post(

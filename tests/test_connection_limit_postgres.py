@@ -41,11 +41,11 @@ def user_id(monkeypatch):
     user_id = f"limit-test-{uuid4()}"
     provision_user(user_id, settings)
     monkeypatch.setattr("app.main.get_settings", lambda: settings)
-    # The user's own database and the embedding model play no part in the limit.
+    # The user's own database plays no part in the limit.
     monkeypatch.setattr("app.api.connections.parse_and_validate_db_url", _connection_info)
     monkeypatch.setattr("app.connections.service.connect_user_db", lambda *a, **k: nullcontext())
     monkeypatch.setattr("app.connections.service.verify_readonly_role", lambda *a, **k: None)
-    monkeypatch.setattr("app.connections.service.ingest_user_schemas", lambda *a, **k: 1)
+    monkeypatch.setattr("app.connections.service.read_table_definitions", lambda *a, **k: [])
     monkeypatch.setitem(app.dependency_overrides, app_settings, lambda: settings)
     monkeypatch.setitem(
         app.dependency_overrides, signed_in_user, lambda: AuthenticatedUser(user_id=user_id)
@@ -80,11 +80,14 @@ def test_simultaneous_requests_cannot_exceed_the_connection_limit(user_id):
         outcomes = Counter(pool.map(create, range(REQUESTS)))
 
     with psycopg.connect(ADMIN_URL) as connection:
-        saved = connection.execute(
-            "SELECT count(*) FROM public.tenant_connections WHERE user_id = %s", (user_id,)
-        ).fetchone()[0]
-    assert outcomes == {(200, "created"): 3, (409, "connection_limit"): 17}
-    assert saved == 3
+        saved = [
+            connection.execute(
+                f"SELECT count(*) FROM public.{table} WHERE user_id = %s", (user_id,)
+            ).fetchone()[0]
+            for table in ("tenant_connections", "ingest_jobs")
+        ]
+    assert outcomes == {(202, "created"): 3, (409, "connection_limit"): 17}
+    assert saved == [3, 3]
 
 
 def test_one_users_lock_does_not_hold_up_another_user(user_id):
@@ -100,6 +103,6 @@ def test_one_users_lock_does_not_hold_up_another_user(user_id):
                 json={"label": "Mine", "schemas": ["public"]},
             )
             try:
-                assert request.result(timeout=10).status_code == 200
+                assert request.result(timeout=10).status_code == 202
             finally:
                 other_user.rollback()

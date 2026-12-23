@@ -108,6 +108,21 @@ export interface TenantConnectionSummary {
   created_at: string;
   is_expired: boolean;
   needs_credentials: boolean;
+  /** The unfinished ingestion job, if there is one. */
+  job_id: string | null;
+}
+
+export interface IngestJob {
+  id: string;
+  connection_id: string;
+  status: "queued" | "running" | "succeeded" | "failed";
+  tables_done: number;
+  tables_total: number;
+  attempt: number;
+  max_attempts: number;
+  error_code: string | null;
+  created_at: string;
+  finished_at: string | null;
 }
 
 export interface ApiError {

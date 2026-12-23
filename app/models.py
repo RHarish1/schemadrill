@@ -188,3 +188,17 @@ class ConnectionResponse(BaseModel):
     created_at: datetime
     is_expired: bool
     needs_credentials: bool = True
+    job_id: str | None = None
+
+
+class IngestJobResponse(BaseModel):
+    id: str
+    connection_id: str
+    status: str
+    tables_done: int
+    tables_total: int
+    attempt: int
+    max_attempts: int
+    error_code: str | None = None
+    created_at: datetime
+    finished_at: datetime | None = None

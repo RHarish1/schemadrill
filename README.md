@@ -285,8 +285,12 @@ gcloud run deploy schemadrill \
   --cpu 1 \
   --min 0 \
   --max 2 \
+  --no-cpu-throttling \
   --timeout 300
 ```
+
+`--no-cpu-throttling` lets the ingestion worker run after a response has been sent. Cloud Run then
+bills for as long as an instance is up, not only while it handles requests.
 
 Configure `DATABASE_URL` (as `schemadrill_readonly`), `INGEST_DATABASE_URL` (the control-plane
 role on the same host), `GEMINI_API_KEY`, the `NEON_AUTH_*` settings, `ENVIRONMENT=production`,

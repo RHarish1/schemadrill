@@ -14,9 +14,10 @@ and `/redoc`. The generated OpenAPI schema does not describe the custom headers 
 | `POST /api/llm/validate` | Yes | Check a Gemini key and list its models |
 | `POST /query` | Yes | Ask a question |
 | `POST /api/connections/inspect` | Yes | List schemas in a user's database. Stores nothing |
-| `POST /api/connections` | Yes | Create a connection and ingest its schemas |
+| `POST /api/connections` | Yes | Create a connection and queue its ingestion |
 | `GET /api/connections` | Yes | List the user's connections |
-| `POST /api/connections/{id}/reingest` | Yes | Rebuild a connection's embeddings |
+| `POST /api/connections/{id}/reingest` | Yes | Queue a rebuild of a connection's embeddings |
+| `GET /api/ingest-jobs/{id}` | Yes | Progress of an ingestion job |
 | `DELETE /api/connections/{id}` | Yes | Delete a connection and its embeddings |
 
 When the frontend build is present, it is served at `/`. There is no CORS configuration, so
@@ -33,6 +34,7 @@ browser clients are expected to be same-origin.
 | `X-Request-Id` | Both | Optional correlation ID, echoed back. Otherwise taken from Cloud Run's trace header or generated |
 | `X-RateLimit-Remaining` | Response | Requests left in the tightest bucket, on `/query` |
 | `Retry-After` | Response | Seconds to wait, on rate-limit responses |
+| `Location` | Response | The job to follow, on a `202` |
 
 **Percent-encode the whole `X-DB-Url` value.** The server decodes it once. Sending a raw string
 whose password contains an escape such as `%40` breaks the URL.
@@ -80,14 +82,26 @@ curl -X POST http://localhost:8000/query \
 ## Connections
 
 `POST /api/connections` takes `{"label": "...", "schemas": ["public"]}`: a label of 1 to 100
-characters and at least one schema. Create and re-ingest wait for ingestion to finish. See
-[ingestion.md](ingestion.md).
+characters and at least one schema.
+
+Create and re-ingest read the table definitions, then answer `202 Accepted` with the connection, its
+`job_id`, and a `Location` header. The embeddings are made in the background. Follow the job until its
+`status` is `succeeded` or `failed`:
+
+```json
+{"id": "...", "connection_id": "...", "status": "running", "tables_done": 42, "tables_total": 200,
+ "attempt": 1, "max_attempts": 3, "error_code": null, "created_at": "...", "finished_at": null}
+```
+
+The other statuses are `queued` and `running`. Each check counts toward the limit on all requests, so ask
+every few seconds, not faster. See [ingestion.md](ingestion.md).
 
 A connection has `id`, `label`, `host`, `database`, `role_name`, `schemas`, `ingest_status`,
-`table_count`, `ingested_at`, `expires_at`, `created_at`, `is_expired` and `needs_credentials`.
-Passwords are never returned. `needs_credentials` is always `true`, because the server keeps none.
+`table_count`, `ingested_at`, `expires_at`, `created_at`, `is_expired`, `needs_credentials` and `job_id`,
+which is null unless a job is unfinished. Passwords are never returned. `needs_credentials` is always
+`true`, because the server keeps none.
 
-Deleting returns `{"ok": true}`. Another user's connection returns `404`, like a missing one.
+Deleting returns `{"ok": true}`. Another user's connection or job returns `404`, like a missing one.
 
 ## Errors
 
@@ -97,7 +111,7 @@ Every error has a `detail` for people and a `code` for programs:
 {"detail": "Connection not found", "code": "not_found"}
 ```
 
-`detail` is text, except on `422`, where it is FastAPI's list of invalid fields. Some `/query` errors
+`detail` is text, except for `validation_error`, where it is FastAPI's list of invalid fields. Some `/query` errors
 also include `execution_trace`.
 
 | HTTP | `code` | When |
@@ -114,25 +128,27 @@ also include `execution_trace`.
 | 403 | `db_credentials_rejected` | Bad or disallowed connection string, failed login, or a role that isn't read-only |
 | 403 | `connection_mismatch` | The string doesn't match the stored host, database or role |
 | 403 | `invalid_llm_key` | Gemini rejected the key |
-| 404 | `not_found` | Connection not found, its schema wasn't ingested, or an unknown URL |
+| 404 | `not_found` | Connection or job not found, its schema wasn't ingested, or an unknown URL |
 | 404 | `dataset_not_found` | Demo dataset not available to this user |
 | 405 | `method_not_allowed` | Wrong HTTP method for the URL |
 | 409 | `connection_limit` | Too many connections |
 | 409 | `connection_not_ready` | Ingestion is running or failed |
-| 409 | `schema_stale` | The connection expired. Add it again: re-ingesting returns 404 ([why](ingestion.md#known-problems)) |
+| 409 | `ingest_in_progress` | Re-ingesting a connection that already has an unfinished job |
+| 409 | `schema_stale` | The connection expired. Re-ingest it |
+| 422 | `too_many_tables` | The selected schemas have more tables than one connection allows |
 | 422 | `validation_error` | Missing or invalid fields, or a body that isn't JSON |
 | 429 | `free_tier_exhausted` | A free-tier limit was reached |
 | 429 | `llm_quota_exceeded` | Gemini limited the caller's key |
 | 429 | `llm_rate_limited` | Gemini limited SchemaDrill's own key |
 | 429 | `rate_limited` | Request, BYOK, validation or connection-change limit |
-| 500 | `internal_error` | Unexpected failure, or too many tables to ingest |
+| 500 | `internal_error` | Unexpected failure |
 | 503 | `auth_not_configured` | Sign-in isn't set up on the server |
 | 503 | `rate_limiter_unavailable` | The rate limiter is down |
 | 503 | `capacity_busy` | Too many queries on this server |
 | 503 | `user_db_busy` | Too many of your queries on your database |
 | 503 | `llm_unavailable` | Gemini is unavailable, or the provider is listed but not supported yet |
 | 503 | `user_db_unreachable` | The user's database can't be reached |
-| 504 | `user_db_timeout` | The user's database, or ingestion, took too long |
+| 504 | `user_db_timeout` | The user's database took too long |
 | 504 | `query_timeout` | The query deadline passed |
 
 ## Rate and concurrency limits

@@ -3,12 +3,14 @@ import {
   ApiRequestError,
   checkHealth,
   getCurrentUser,
+  getIngestJob,
   listDatasets,
   listDbConnections,
   onInvalidDbCreds,
   onInvalidLlmKey,
   onRateLimitRemaining,
   queryDatabase,
+  reingestDbConnection,
 } from "./services/api";
 import {
   authClient,
@@ -20,7 +22,13 @@ import {
   saveDraftQuery,
   signOutUser,
 } from "./auth";
-import { clearAllDbCredentials, hasDbCredential, onDbCredsChange } from "./dbCreds";
+import {
+  clearAllDbCredentials,
+  getDbCredential,
+  hasDbCredential,
+  onDbCredsChange,
+} from "./dbCreds";
+import { ingestMessage } from "./ingestStatus";
 import { clearLlmKey, getKeyLast4, getSelectedLlmModel, onLlmKeyChange } from "./llmKey";
 import ConnectionsModal from "./components/ConnectionsModal";
 import ExecutionTraceDrawer from "./components/ExecutionTraceDrawer";
@@ -29,6 +37,7 @@ import { downloadCsvFile, downloadPdfReport } from "./utils/export";
 import "./styles.css";
 
 const MAX_TIMEOUT_MS = 2_147_483_647;
+const INGEST_POLL_MS = 3_000;
 const TOP_K_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 const MAX_RETRIES_OPTIONS = [0, 1, 2, 3];
 const DEFAULT_TOP_K = 6;
@@ -89,6 +98,8 @@ function App() {
   const [settingsInitialError, setSettingsInitialError] = useState(null);
   const [connections, setConnections] = useState([]);
   const [selectedSchema, setSelectedSchema] = useState("");
+  const [ingestJob, setIngestJob] = useState(null);
+  const [reingesting, setReingesting] = useState(false);
   const [connectionsOpen, setConnectionsOpen] = useState(false);
   const [connectionsActionHint, setConnectionsActionHint] = useState(null);
   const [rateLimitRemaining, setRateLimitRemaining] = useState(null);
@@ -107,17 +118,15 @@ function App() {
   const selectedDataset = selectedConnection
     ? null
     : datasets.find((item) => item.id === dataset);
+  // One job at a time, oldest first, so that polling stays well under the request limit.
+  const activeJobId = connections.findLast((item) => item.job_id)?.job_id || null;
   const signedInUserId = user?.id || (session ? "authenticated" : "");
 
   const connectionBlockReason = useMemo(() => {
     void dbCredsVersion;
     if (!selectedConnection) return null;
-    if (selectedConnection.ingest_status === "running") {
-      return "Schema ingest is still running. Wait for it to finish before querying.";
-    }
-    if (selectedConnection.ingest_status !== "ready") {
-      return "Connection ingest failed or is not ready. Re-ingest in Databases before querying.";
-    }
+    const notReady = ingestMessage(selectedConnection, ingestJob);
+    if (notReady) return notReady;
     const isExpired =
       Boolean(selectedConnection.expires_at) &&
       new Date(selectedConnection.expires_at).getTime() <= Date.now();
@@ -131,7 +140,7 @@ function App() {
       return "Select a schema to query.";
     }
     return null;
-  }, [selectedConnection, selectedSchema]);
+  }, [selectedConnection, selectedSchema, ingestJob, dbCredsVersion]);
 
   const isQueryBlocked = !dataset || Boolean(connectionBlockReason);
 
@@ -172,6 +181,8 @@ function App() {
   useEffect(() => {
     let cancelled = false;
     const checkApiHealth = () => {
+      // A server stays up, and billed, while it gets requests. Forgotten tabs shouldn't do that.
+      if (document.visibilityState === "hidden") return;
       checkHealth()
         .then(() => {
           if (!cancelled) setApiOnline(true);
@@ -182,8 +193,10 @@ function App() {
     };
     checkApiHealth();
     const healthCheckInterval = window.setInterval(checkApiHealth, 10_000);
+    document.addEventListener("visibilitychange", checkApiHealth);
     return () => {
       cancelled = true;
+      document.removeEventListener("visibilitychange", checkApiHealth);
       window.clearInterval(healthCheckInterval);
     };
   }, []);
@@ -311,6 +324,37 @@ function App() {
       // Keep existing connections list if background refresh fails
     }
   }, [signedInUserId, datasets]);
+
+  useEffect(() => {
+    if (!activeJobId) return;
+    let cancelled = false;
+    let timer = null;
+    const checkJob = async () => {
+      window.clearTimeout(timer);
+      if (document.visibilityState !== "hidden") {
+        try {
+          const job = await getIngestJob(activeJobId);
+          if (cancelled) return;
+          setIngestJob(job);
+          if (job.status === "succeeded" || job.status === "failed") await refreshConnections();
+        } catch (jobError) {
+          // Gone with its connection, for example disconnected in another tab.
+          if (jobError.status === 404 && !cancelled) await refreshConnections();
+        }
+      }
+      if (!cancelled) {
+        window.clearTimeout(timer);
+        timer = window.setTimeout(checkJob, INGEST_POLL_MS);
+      }
+    };
+    checkJob();
+    document.addEventListener("visibilitychange", checkJob);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", checkJob);
+    };
+  }, [activeJobId, refreshConnections]);
 
   useEffect(() => {
     if (!selectedConnection) {
@@ -501,6 +545,30 @@ function App() {
     }
   }
 
+  function openConnections(hint) {
+    setConnectionsActionHint(hint);
+    setConnectionsOpen(true);
+  }
+
+  async function reingestSelected() {
+    const { id } = selectedConnection;
+    const dbUrl = getDbCredential(id);
+    if (!dbUrl) {
+      openConnections({ connectionId: id, mode: "reconnect" });
+      return;
+    }
+    setReingesting(true);
+    try {
+      await reingestDbConnection(id, dbUrl);
+      await refreshConnections();
+    } catch (reingestError) {
+      if (reingestError.status === 401) return;
+      openConnections({ connectionId: id, mode: "reconnect", message: reingestError.message });
+    } finally {
+      setReingesting(false);
+    }
+  }
+
   function handleKeyDown(event) {
     if ((event.metaKey || event.ctrlKey) && event.key === "Enter") submitQuery(event);
   }
@@ -563,10 +631,7 @@ function App() {
             <button
               type="button"
               className="nav-databases-btn"
-              onClick={() => {
-                setConnectionsActionHint(null);
-                setConnectionsOpen(true);
-              }}
+              onClick={() => openConnections(null)}
             >
               Databases{connections.length ? ` (${connections.length})` : ""}
             </button>
@@ -704,19 +769,31 @@ function App() {
                 {connectionBlockReason && (
                   <div className="connection-status-hint" role="status">
                     <span>{connectionBlockReason}</span>
-                    <button
-                      type="button"
-                      className="link-action-btn"
-                      onClick={() => {
-                        setConnectionsActionHint({
-                          connectionId: selectedConnection.id,
-                          mode: "reconnect",
-                        });
-                        setConnectionsOpen(true);
-                      }}
-                    >
-                      Open Databases
-                    </button>
+                    {selectedConnection.ingest_status === "failed" ? (
+                      <button
+                        type="button"
+                        className="link-action-btn"
+                        onClick={reingestSelected}
+                        disabled={reingesting}
+                      >
+                        {reingesting ? "Re-ingesting..." : "Re-ingest"}
+                      </button>
+                    ) : (
+                      selectedConnection.ingest_status !== "running" && (
+                        <button
+                          type="button"
+                          className="link-action-btn"
+                          onClick={() =>
+                            openConnections({
+                              connectionId: selectedConnection.id,
+                              mode: "reconnect",
+                            })
+                          }
+                        >
+                          Open Databases
+                        </button>
+                      )
+                    )}
                   </div>
                 )}
               </div>
@@ -839,10 +916,7 @@ function App() {
             signingIn={signingIn}
             onSignIn={signIn}
             onRetryQuery={() => submitQuery()}
-            onOpenConnections={(hint) => {
-              setConnectionsActionHint(hint || null);
-              setConnectionsOpen(true);
-            }}
+            onOpenConnections={(hint) => openConnections(hint || null)}
             onOpenSettings={() => {
               setSettingsInitialError(null);
               setSettingsOpen(true);
@@ -862,9 +936,10 @@ function App() {
           setConnectionsActionHint(null);
         }}
         connections={connections}
+        ingestJob={ingestJob}
         onConnectionsChanged={(nextId) => {
-          refreshConnections();
           if (nextId) setDataset(`conn:${nextId}`);
+          return refreshConnections();
         }}
         initialReconnectId={connectionsActionHint?.connectionId || null}
         initialError={connectionsActionHint?.message || null}

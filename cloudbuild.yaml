@@ -50,6 +50,7 @@ steps:
       - "asia-south1"
       - "--platform"
       - "managed"
+      - "--no-cpu-throttling" # The ingestion worker runs after the response is sent.
       - "--update-secrets"
       - "DATABASE_URL=schemadrill-database-url:latest,INGEST_DATABASE_URL=schemadrill-ingest-database-url:latest,GEMINI_API_KEY=schemadrill-gemini-api-key:latest,REDIS_URL=schemadrill-redis-url:latest"
       - "--quiet"

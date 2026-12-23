@@ -59,6 +59,7 @@ def test_every_endpoint_that_uses_the_database_is_limited(provisioned):
         ("POST", "/api/connections/inspect", None),
         ("POST", "/api/connections/c1/reingest", None),
         ("DELETE", "/api/connections/c1", None),
+        ("GET", "/api/ingest-jobs/j1", None),
     ]
     with TestClient(app) as client:
         for _ in range(3):

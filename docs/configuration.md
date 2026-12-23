@@ -95,9 +95,8 @@ as evaluation:
 | `ALLOWED_DB_HOST_SUFFIXES` | `[".neon.tech"]` | Hosts users may connect to |
 | `USER_DB_CONNECT_TIMEOUT_SECONDS` | 10 | Per connection attempt |
 | `USER_DB_STATEMENT_TIMEOUT_MS` | 15000 | Statement and idle-in-transaction timeouts |
-| `INGEST_DEADLINE_SECONDS` | 60 | Ingestion time |
 | `CONNECTION_TTL_HOURS` | 24 | Connection lifetime |
-| `MAX_CONNECTIONS_PER_USER` | 3 | Includes failed connections |
+| `MAX_CONNECTIONS_PER_USER` | 3 | Failed and expired connections don't count |
 | `MAX_TABLES_PER_CONNECTION` | 200 | Ingestion limit |
 | `CONNECTION_MUTATION_LIMIT` | 10 | Create, re-ingest and delete calls per minute |
 | `USER_DB_MAX_RESULT_BYTES` | 1048576 | Result size |

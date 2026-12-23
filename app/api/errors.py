@@ -16,6 +16,8 @@ from app.connections import (
     CredentialsError,
     DatabaseTimeoutError,
     DatabaseUnreachableError,
+    IngestInProgressError,
+    TooManyTablesError,
 )
 from app.models import ExecutionTraceResponse
 from app.reliability import ReliabilityMetrics, classify_provider_error
@@ -121,6 +123,10 @@ def connection_error(error: Exception, *, user_id: str, metrics: ReliabilityMetr
             error.message,
         )
         return ApiError(409, error.message, code=error.code)
+    if isinstance(error, IngestInProgressError):
+        return ApiError(409, error.message, code=error.code)
+    if isinstance(error, TooManyTablesError):
+        return ApiError(422, error.message, code=error.code)
     if isinstance(error, ConnectionNotFoundError):
         return ApiError(404, error.message, code=error.code)
     metrics.increment("ingest_failures")

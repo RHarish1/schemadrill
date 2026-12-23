@@ -11,6 +11,7 @@ import {
   hasDbCredential,
   setDbCredential,
 } from "../dbCreds";
+import { ingestMessage } from "../ingestStatus";
 
 const READONLY_ROLE_SQL = `CREATE ROLE schemadrill_reader WITH LOGIN PASSWORD 'CHANGE_ME_STRONG_PASSWORD'
   NOSUPERUSER NOCREATEDB NOCREATEROLE;
@@ -34,10 +35,16 @@ function formatTimestamp(value) {
   }
 }
 
+/** An expired or failed connection needs new embeddings, not just the string for this tab. */
+function needsReingest(conn) {
+  return conn.ingest_status === "failed" || (conn.is_expired && conn.ingest_status !== "running");
+}
+
 export default function ConnectionsModal({
   open,
   onClose,
   connections,
+  ingestJob,
   onConnectionsChanged,
   initialReconnectId = null,
   initialError = null,
@@ -142,14 +149,14 @@ export default function ConnectionsModal({
       setInspectedSchemas(null);
       setSelectedSchemas([]);
       setLabelInput("");
-      setFlowNotice(`Connected "${created.label}" (${created.table_count} tables ingested).`);
+      setFlowNotice(`Connected "${created.label}". You can ask questions once its schema is ready.`);
       await onConnectionsChanged?.();
     } catch (err) {
       if (err instanceof ApiRequestError && err.status === 401) {
         onClose();
         return;
       }
-      setFlowError(err instanceof ApiRequestError ? err.message : "Could not ingest schema.");
+      setFlowError(err instanceof ApiRequestError ? err.message : "Could not connect.");
     } finally {
       setConnecting(false);
     }
@@ -165,9 +172,9 @@ export default function ConnectionsModal({
     setFlowError(null);
     setFlowNotice(null);
     try {
-      if (conn.is_expired || conn.ingest_status !== "ready") {
+      if (needsReingest(conn)) {
         await reingestDbConnection(conn.id, trimmed);
-        setFlowNotice(`Reconnected and re-ingested "${conn.label}".`);
+        setFlowNotice(`Reconnected "${conn.label}". Its schema is being prepared again.`);
       } else {
         setFlowNotice(`Credentials saved for this tab session for "${conn.label}".`);
       }
@@ -196,7 +203,7 @@ export default function ConnectionsModal({
     setFlowNotice(null);
     try {
       await reingestDbConnection(conn.id, existingCred);
-      setFlowNotice(`Re-ingested "${conn.label}".`);
+      setFlowNotice(`Re-ingesting "${conn.label}".`);
       await onConnectionsChanged?.();
     } catch (err) {
       if (err instanceof ApiRequestError && err.status === 401) {
@@ -373,7 +380,7 @@ export default function ConnectionsModal({
                   className="btn-primary"
                   disabled={!selectedSchemas.length || connecting}
                 >
-                  {connecting ? "Ingesting schema..." : "Connect & Ingest"}
+                  {connecting ? "Reading tables..." : "Connect & Ingest"}
                 </button>
                 <button
                   type="button"
@@ -399,7 +406,10 @@ export default function ConnectionsModal({
             <ul className="connections-list">
               {connections.map((conn) => {
                 const hasCreds = hasDbCredential(conn.id);
-                const statusLabel = conn.is_expired ? "expired" : conn.ingest_status;
+                const isRunning = conn.ingest_status === "running";
+                const statusLabel =
+                  conn.is_expired && !isRunning ? "expired" : conn.ingest_status;
+                const message = ingestMessage(conn, ingestJob);
                 const isReconnectingThis = reconnectTargetId === conn.id;
                 return (
                   <li key={conn.id} className="connection-item">
@@ -430,9 +440,9 @@ export default function ConnectionsModal({
                             type="button"
                             className="btn-secondary btn-xs"
                             onClick={() => handleReingestExisting(conn)}
-                            disabled={reconnecting}
+                            disabled={reconnecting || isRunning}
                           >
-                            {reconnecting ? "Re-ingesting..." : "Re-ingest"}
+                            {reconnecting || isRunning ? "Re-ingesting..." : "Re-ingest"}
                           </button>
                         )}
                         <button
@@ -444,6 +454,11 @@ export default function ConnectionsModal({
                         </button>
                       </div>
                     </div>
+                    {message && (
+                      <p className="connection-item-status" role="status">
+                        {message}
+                      </p>
+                    )}
                     <div className="connection-item-meta">
                       <span>
                         {conn.role_name}@{conn.host}/{conn.database}
@@ -474,7 +489,11 @@ export default function ConnectionsModal({
                           className="btn-primary btn-xs"
                           disabled={!reconnectUrlInput.trim() || reconnecting}
                         >
-                          {reconnecting ? "Working..." : conn.is_expired ? "Reconnect & Re-ingest" : "Save for session"}
+                          {reconnecting
+                            ? "Working..."
+                            : needsReingest(conn)
+                              ? "Reconnect & Re-ingest"
+                              : "Save for session"}
                         </button>
                         <button
                           type="button"

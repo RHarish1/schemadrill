@@ -96,9 +96,8 @@ does not run it.
 
 | Limit | Default |
 | --- | --- |
-| Connections per user | 3, including failed ones. Disconnect a failed one to free its place |
-| Tables per connection | 200. Above this, connecting fails with a general error |
-| Time to read the schemas | 60 seconds |
+| Connections per user | 3. Failed ones don't count |
+| Tables per connection | 200. Select fewer schemas if you have more |
 | Connect, re-ingest and disconnect requests | 10 per minute |
 | Queries at once | 2 |
 | Rows per result | 1000 |
@@ -111,20 +110,20 @@ join tables. If you connected before foreign keys were supported, **Re-ingest** 
 
 ## How long the connection is kept
 
-- A connection record expires **24 hours** after you connect or re-ingest it. Re-ingesting
-  **before** it expires starts a new 24 hours.
-- **After it expires, connect the database again as a new connection.** The app may still offer
-  **Re-ingest** or **Reconnect & Re-ingest**, but for an expired connection this currently removes
-  the record and shows "Connection not found".
+- A connection record expires **24 hours** after you connect or re-ingest it. Re-ingesting starts a
+  new 24 hours.
+- After it expires, you can still re-ingest it until SchemaDrill's cleanup removes it. If you see
+  "Connection not found", connect the database again.
 - Expired records and their table definitions are deleted the next time SchemaDrill runs its
-  cleanup (at server start, or when connections are listed, added or re-ingested). Deletion may
+  cleanup (at server start, or when connections are listed or added). Deletion may
   happen some time after the 24 hours.
 - **Disconnect** deletes the connection record, its table definitions and embeddings, and
   removes the string from the current browser tab.
 - A connection stops working if you reset the role password, delete the role, project, branch
   or database, or Neon suspends the project. Paste a current string to reconnect.
 - If you change your tables, **Re-ingest** the connection. Changes aren't detected automatically.
-- If a re-ingest fails, you can't query the connection until one succeeds.
+- Connecting and re-ingesting continue in the background, and the page shows the progress. You can
+  ask questions when it finishes. If it fails three times, the page asks you to re-ingest.
 - Neon free-tier databases sleep when idle. The first query may take a few seconds while the
   database wakes up, and it uses your compute hours.
 

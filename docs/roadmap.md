@@ -52,8 +52,7 @@ stores no database passwords or LLM keys.
 ### Phase 2: Connect your Neon database (connection string)
 User guide: [wiki/connect-neon.md](wiki/connect-neon.md).
 - [x] `/api/connections` endpoints: inspect, create, list, re-ingest, delete. Responses never include the password.
-- [ ] Fix known ingestion problems ([list](ingestion.md#known-problems)): re-ingesting an expired connection deletes it, stale-run detection uses the creation time, the table-limit error is generic, and failed connections use up the limit.
-- [ ] Ingest in the background, for schemas that don't fit in one request.
+- [x] Ingest in the background through a job queue, with progress and retries ([how](ingestion.md#how-the-queue-works)).
 - [x] Validation: TLS (`verify-full`), Neon hostnames only (SSRF protection), connect and statement timeouts.
 - [x] Role check: roles with write or administrative access are rejected, with read-only setup SQL. This replaces showing an access level and warning owners.
 - [ ] Drift handling. Schema introspection and embedding on connect, and manual re-ingest, are done ([how](ingestion.md)). Today drift handling is only a re-ingest hint after missing-table or missing-column errors, plus a 24-hour expiry.
@@ -126,5 +125,5 @@ credential would be kept separate. Details in
 
 ## Suggested next steps
 
-Fix the known ingestion problems, add a second LLM provider behind the existing interface, then
+Add a second LLM provider behind the existing interface, then
 CSV / Excel upload.

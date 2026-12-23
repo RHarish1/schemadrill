@@ -12,9 +12,9 @@ are used at query time. Checked against the code at v0.8.0.
 
 | | Demo schemas | User-connected databases |
 | --- | --- | --- |
-| Code | `ingest/schema_ingest.py` | `app/connections/ingest.py`, called by `app/connections/service.py` |
+| Code | `ingest/schema_ingest.py` | `app/connections/`: `ingest.py` reads, `worker.py` embeds |
 | Trigger | Someone runs the CLI | `POST /api/connections` or `POST /api/connections/{id}/reingest` |
-| Runs in | A manual command (also CI) | The API request, in a worker thread. The client waits |
+| Runs in | A manual command (also CI) | The request reads the tables. A background worker embeds them |
 | Stored in | `public.schema_embeddings` | `public.tenant_schema_embeddings` |
 | Key | `(schema_name, table_name)` | `(connection_id, schema_name, table_name)` |
 | Vector search | HNSW cosine index | Exact cosine scan of one connection's schema |
@@ -100,23 +100,30 @@ sequenceDiagram
     participant S as connections/service
     participant U as User's Neon DB
     participant C as Control-plane DB
+    participant W as Worker
 
     B->>A: POST /api/connections (X-DB-Url, label, schemas)
     A->>A: verify JWT, rate limit, validate the URL and host
-    A->>S: create_and_ingest_connection (worker thread)
-    S->>C: delete expired connections, mark stale runs failed
-    S->>C: lock this user, check connection limit, INSERT status 'running', COMMIT
+    A->>S: start_connection
+    S->>C: clean up old connections, check connection limit
     S->>U: connect (TLS, read-only transaction), verify role
     loop each selected schema
         S->>U: list readable tables, then read all their columns and foreign keys
     end
-    S->>U: end the transaction, so slow embedding can't hit its idle timeout
+    Note over S,U: The connection string isn't used after this point
+    S->>C: lock this user, check the limit again, INSERT connection 'running' and its job, COMMIT
+    A-->>B: 202, job ID, Location: /api/ingest-jobs/{id}
+    A->>W: wake
+    W->>C: claim the job
     loop each table
-        S->>S: embed_passage()
-        S->>C: upsert row (not committed yet)
+        W->>W: embed_passage()
+        W->>C: about every 5 seconds: renew the lease, report progress
     end
-    S->>C: UPDATE status 'ready', COMMIT with all rows
-    A-->>B: connection summary
+    W->>C: replace the embeddings, connection 'ready', job 'succeeded', COMMIT
+    loop every 3 seconds, while the page is visible
+        B->>A: GET /api/ingest-jobs/{id}
+        A-->>B: status, tables done, attempt
+    end
 ```
 
 `POST /api/connections/inspect` is a separate, earlier step. It lists schemas and stores nothing.
@@ -125,54 +132,60 @@ count can be lower.
 
 ### Re-ingest
 
-`reingest_connection()` requires the host, database and role in the new string to match the
-stored connection, otherwise it returns `connection_mismatch`. It deletes the connection's old
-rows and inserts new ones in **one transaction**, using the schemas chosen when the connection was
-created. Success resets the expiry.
+`start_reingest()` requires the host, database and role in the new string to match the stored
+connection, otherwise it returns `connection_mismatch`. It reads the tables again, using the schemas
+chosen when the connection was created, and queues a job. The old embeddings stay until the job
+replaces them in one transaction. Success restarts the expiry.
+
+While a job is unfinished, another re-ingest returns `409 ingest_in_progress`. An expired or failed
+connection can be re-ingested, and the connection limit is checked again.
 
 ### States
 
 | `ingest_status` | Meaning | Can be queried |
 | --- | --- | --- |
-| `running` | Ingestion in progress | No (`409 connection_not_ready`) |
+| `running` | It has an unfinished job | No (`409 connection_not_ready`) |
 | `ready` | All rows committed | Yes, until it expires (`409 schema_stale` after) |
-| `failed` | Ingestion failed or was marked stale | No (`409 connection_not_ready`) |
+| `failed` | All attempts failed | No (`409 connection_not_ready`) |
 
-### When ingestion fails
+### When something fails
+
+**Before the 202**, for example a rejected login or an unreachable database: the request returns the
+error and nothing is saved. A connection being re-ingested keeps its status and embeddings.
+
+**After the 202**, the worker retries. When all attempts have failed:
 
 | | New connection | Re-ingest |
 | --- | --- | --- |
-| Embedding rows | None remain | The old rows remain, because the delete is rolled back |
+| Embedding rows | None | The old rows remain |
 | Status | `failed` | `failed` |
 | Queryable | No | No, until a re-ingest succeeds |
-| Counts toward the connection limit | Yes, until disconnected or expired | Yes |
+| Counts toward the connection limit | No | No |
+
+The page then asks for a re-ingest. That takes one click if the tab still has the connection string.
 
 ### Limits
 
 | Limit | Setting | Default | When exceeded |
 | --- | --- | --- | --- |
-| Total time | `INGEST_DEADLINE_SECONDS` | 60 s | `504 user_db_timeout`. Checked between embeddings, so one slow step can overrun it |
-| Tables per connection | `MAX_TABLES_PER_CONNECTION` | 200 | Generic `500 Connection operation failed` |
+| Tables per connection | `MAX_TABLES_PER_CONNECTION` | 200 | `422 too_many_tables` |
 | DDL per table | `MAX_DDL_SIZE_BYTES` (constant) | 32 KB | Silently truncated |
-| Statement time on the user's DB | `USER_DB_STATEMENT_TIMEOUT_MS` | 15 s | Ingestion fails |
+| Statement time on the user's DB | `USER_DB_STATEMENT_TIMEOUT_MS` | 15 s | The request fails |
+| Attempts per job | `MAX_ATTEMPTS` (constant) | 3 | The job and connection are marked `failed` |
 | Connections per user | `MAX_CONNECTIONS_PER_USER` | 3 | `409 connection_limit` |
 | Create, re-ingest, delete calls | `CONNECTION_MUTATION_LIMIT` | 10 per minute, shared | `429` |
 
-The browser gives up after 70 seconds, but the server keeps going.
+Embedding has no time limit of its own. A worker that stops making progress loses its lease.
 
 ### Expiry and deletion
 
-- A connection expires `CONNECTION_TTL_HOURS` (default 24) after it is created or successfully
-  re-ingested.
-- The reaper deletes expired connections, and their embeddings by cascade. It also marks `running`
-  rows as `failed` when they were **created** more than 5 minutes ago. It runs at server start and
-  when connections are listed, created or re-ingested.
-- Disconnecting deletes the connection and its embeddings immediately.
+- A connection expires `CONNECTION_TTL_HOURS` (default 24) after its last successful ingestion.
+- The reaper deletes expired connections, and their embeddings and jobs by cascade. It skips
+  `running` ones, because they are being renewed. It runs at server start and when connections are
+  listed or created.
+- Disconnecting deletes the connection, its embeddings and its jobs immediately.
 
 ## How the queue works
-
-**Not switched on yet.** The table, the queue code and the worker exist, but ingestion still runs
-inside the request, as described above.
 
 The queue is the `ingest_jobs` table in SchemaDrill's own database. There is no extra service. A job
 holds table definitions, never the connection string, so any server can run it. The definitions are
@@ -180,7 +193,7 @@ cleared when the job ends.
 
 | Task | Done by |
 | --- | --- |
-| Add a job | `add_job()` in `app/connections/jobs.py` |
+| Add a job | The connect or re-ingest request, with `add_job()` in `app/connections/jobs.py` |
 | Claim, embed, save, retry | The worker thread in each server, `app/connections/worker.py` |
 | Take over from a dead server | Any other worker, once the lease ends |
 | Delete old jobs | PostgreSQL, by cascade when the connection is deleted |
@@ -193,8 +206,7 @@ A worker claims a job with `SELECT ... FOR UPDATE SKIP LOCKED` inside an `UPDATE
 - `SKIP LOCKED` makes other workers pass over a locked row and take the next job. Without it they
   would wait for the first worker.
 
-A unique index also allows only one unfinished job per connection. Adding a second one raises
-`ingest_in_progress`.
+A unique index also allows only one unfinished job per connection.
 
 ### Leases
 
@@ -221,10 +233,14 @@ server that shuts down normally hands its job back at once, and that doesn't cou
 
 ### When the worker runs
 
-The worker doesn't poll, so an idle server leaves the database alone. It looks for jobs when it
-is woken, or when the next retry or lease expiry is due. Waking it also replaces a thread that died.
+The worker doesn't poll, so an idle server leaves the database alone. It looks for jobs when the server
+starts, when a job is added, when a page asks about an unfinished job, and when the next retry or lease
+expiry is due. Waking it also replaces a thread that died.
 If the database can't be reached, it tries again after a minute, then waits longer each time, up to
 an hour.
+
+Cloud Run needs `--no-cpu-throttling`. Otherwise it nearly stops the CPU once the response is sent, and
+the worker with it.
 
 ### Lock order
 
@@ -258,8 +274,5 @@ Confirmed by running the code against a local PostgreSQL, unless noted. Not fixe
 
 | Problem | Effect |
 | --- | --- |
-| Re-ingest runs the reaper before looking up the connection | Re-ingesting an **expired** connection deletes it and returns `404`. The `schema_stale` message and the UI still suggest re-ingesting. Add the connection again instead |
-| The stale-run check uses `created_at`, not the start of the run | If the reaper runs while a connection older than 5 minutes is re-ingesting, it is shown as `failed` until that run finishes |
-| Exceeding the table limit raises a plain `ValueError` | The user sees a generic `500`, not the reason |
-| Failed connections count toward the limit | Three failed attempts block new ones until they are disconnected or expire |
+| Listing connections deletes expired ones | If that happens before a re-ingest, the re-ingest returns `404` and the user has to connect again. This is what keeps table definitions from being stored long after 24 hours |
 | The demo command never deletes | Rows for dropped tables can still be retrieved |

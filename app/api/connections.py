@@ -12,14 +12,15 @@ from app.config import Settings, get_request_id, reset_active_db_url, set_active
 from app.connections import (
     ParsedConnectionInfo,
     TenantConnectionSummary,
-    create_and_ingest_connection,
     delete_connection,
+    get_ingest_job,
     inspect_connection,
     list_connections,
     parse_and_validate_db_url,
-    reingest_connection,
+    start_connection,
+    start_reingest,
 )
-from app.models import ConnectionResponse, CreateConnectionRequest
+from app.models import ConnectionResponse, CreateConnectionRequest, IngestJobResponse
 from app.services.quota import check_per_minute
 
 logger = logging.getLogger(__name__)
@@ -68,6 +69,16 @@ def _to_json(summary: TenantConnectionSummary) -> dict[str, object]:
     return ConnectionResponse(**summary.__dict__).model_dump(mode="json")
 
 
+def _accepted(request: Request, summary: TenantConnectionSummary) -> Response:
+    """202: the tables were read, and a worker embeds them after this response."""
+    request.app.state.ingest_worker.wake()
+    return JSONResponse(
+        status_code=202,
+        content=_to_json(summary),
+        headers={"Location": f"/api/ingest-jobs/{summary.job_id}"},
+    )
+
+
 @router.post("/api/connections/inspect")
 async def inspect_db_connection(
     request: Request, user: SignedInUser, settings: AppSettings
@@ -90,7 +101,7 @@ async def create_connection(
     await _limit_changes(request, user.user_id, settings)
     with _user_database(request, user.user_id, settings) as info:
         summary = await asyncio.to_thread(
-            create_and_ingest_connection,
+            start_connection,
             user.user_id,
             payload.label,
             payload.schemas,
@@ -99,14 +110,14 @@ async def create_connection(
         )
         request.app.state.metrics.increment("connections_created")
         logger.info(
-            "connection_created request_id=%s user_id=%s connection_id=%s host=%s tables=%d",
+            "connection_created request_id=%s user_id=%s connection_id=%s host=%s job_id=%s",
             get_request_id(),
             user.user_id,
             summary.id,
             summary.host,
-            summary.table_count,
+            summary.job_id,
         )
-        return JSONResponse(content=_to_json(summary))
+        return _accepted(request, summary)
 
 
 @router.get("/api/connections")
@@ -122,16 +133,28 @@ async def reingest_user_connection(
     await _limit_changes(request, user.user_id, settings)
     with _user_database(request, user.user_id, settings) as info:
         summary = await asyncio.to_thread(
-            reingest_connection, connection_id, user.user_id, info, settings
+            start_reingest, connection_id, user.user_id, info, settings
         )
         logger.info(
-            "connection_reingested request_id=%s user_id=%s connection_id=%s tables=%d",
+            "connection_reingest_started request_id=%s user_id=%s connection_id=%s job_id=%s",
             get_request_id(),
             user.user_id,
             summary.id,
-            summary.table_count,
+            summary.job_id,
         )
-        return JSONResponse(content=_to_json(summary))
+        return _accepted(request, summary)
+
+
+@router.get("/api/ingest-jobs/{job_id}")
+async def get_ingest_job_status(
+    job_id: str, request: Request, user: SignedInUser, settings: AppSettings
+) -> Response:
+    with _connection_errors(request, user.user_id):
+        job = await asyncio.to_thread(get_ingest_job, job_id, user.user_id, settings)
+    if job.is_active:
+        # The server that had this job may be gone. This one takes over once the lease ends.
+        request.app.state.ingest_worker.wake()
+    return JSONResponse(content=IngestJobResponse(**job.__dict__).model_dump(mode="json"))
 
 
 @router.delete("/api/connections/{connection_id}")

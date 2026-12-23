@@ -106,12 +106,13 @@ flowchart LR
     subgraph Demo["Demo schemas: run by hand or in CI"]
         CLI["python -m ingest.schema_ingest SCHEMA"] --> D1["table_ddls()"] --> E1["embed_passage()"] --> SE[("schema_embeddings")]
     end
-    subgraph User["User databases: during the API request"]
-        REQ["POST /api/connections<br/>or reingest"] --> CHK["validate URL, host, role"] --> D2["table_ddls()<br/>from the user's DB"] --> E2["embed_passage()"] --> TSE[("tenant_schema_embeddings<br/>in SchemaDrill's DB")]
+    subgraph User["User databases: during the API request, then in the background"]
+        REQ["POST /api/connections<br/>or reingest"] --> CHK["validate URL, host, role"] --> D2["table_ddls()<br/>from the user's DB"] --> J[("ingest_jobs<br/>in SchemaDrill's DB")] --> E2["worker:<br/>embed_passage()"] --> TSE[("tenant_schema_embeddings<br/>in SchemaDrill's DB")]
     end
 ```
 
-Rows for a user connection are committed together at the end. Schema changes are not detected
+The connection string is used only during the request. Rows for a user connection are committed
+together at the end. Schema changes are not detected
 automatically. Limits, failure behaviour and known problems: [ingestion.md](ingestion.md).
 
 ## 5. Deployment and CI/CD (shipped)
@@ -231,7 +232,7 @@ control-plane connection reads and writes those tables.
 | 21 | **Upstash Redis (`rediss://`) via Secret Manager in Cloud Run; no remote Redis in GitHub Actions or local `.env` required** | Upstash scales to zero on a free tier over public TLS without a VPC connector; local Compose uses `redis:7-alpine` and CI uses `FakeRedis` + Compose | Requires `schemadrill-redis-url` secret in GCP Secret Manager before Cloud Build deploys |
 | 22 | **Browser memory-only secret isolation for BYOK (`apiKey` in JS module closure, non-sensitive preferences in `sessionStorage`)** | Mitigates CodeQL CWE-312 (`js/clear-text-storage-of-sensitive-data`) and prevents XSS web storage exfiltration of user LLM keys | Re-entering API key required after a full browser tab reload. Database connection strings are not covered: they are kept in `sessionStorage` |
 | 23 | **Zero-dependency client-side PDF 1.4 export & CSV formula-injection guard (`frontend/src/utils/export.ts`)** | Produces multi-page PDF reports (question, SQL, metadata, paginated table up to 500 rows, auto portrait/landscape) and CWE-1236-safe CSV files in the browser with zero server CPU/egress or npm supply-chain risk | PDF uses standard Type1 `WinAnsiEncoding` fonts (`Helvetica`, `Courier`) and caps at 500 rows (full rows via CSV) |
-| 24 | **User-database ingestion runs inside the API request**, into a separate `tenant_schema_embeddings` table | The request already holds the credentials, and no job system is needed. A separate table keeps the serving role off tenant data | The user waits, up to a 60 s deadline and 200 tables; large schemas fail. Re-ingest rebuilds everything |
+| 24 | **User-database ingestion runs in a background worker**, fed by a job queue in PostgreSQL. The request only reads the table definitions. Embeddings go into a separate `tenant_schema_embeddings` table | Only the request has the credentials, so it does the one step that needs them. A restart doesn't lose the job. A separate table keeps the serving role off tenant data | Embedding shares the CPU with questions, and Cloud Run must keep the CPU on after a response. Limit of 200 tables. Re-ingest rebuilds everything |
 
 ## 8. Known gaps and risks (honest list)
 

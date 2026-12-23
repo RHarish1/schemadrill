@@ -101,7 +101,6 @@ class Settings(BaseSettings):
     allowed_db_host_suffixes: list[str] = [".neon.tech"]
     user_db_connect_timeout_seconds: float = 10.0
     user_db_statement_timeout_ms: int = 15000
-    ingest_deadline_seconds: float = 60.0
     connection_ttl_hours: int = 24
     max_connections_per_user: int = 3
     max_tables_per_connection: int = 200

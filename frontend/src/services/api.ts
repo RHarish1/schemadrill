@@ -2,6 +2,7 @@ import type {
   CreateConnectionRequest,
   DatasetCatalogResponse,
   ExecutionTrace,
+  IngestJob,
   InspectConnectionResponse,
   LlmProvider,
   QueryRequest,
@@ -277,6 +278,10 @@ export function reingestDbConnection(connectionId: string, dbUrl: string) {
     70_000,
     connectionId,
   );
+}
+
+export function getIngestJob(jobId: string) {
+  return request<IngestJob>(`/api/ingest-jobs/${encodeURIComponent(jobId)}`);
 }
 
 export async function deleteDbConnection(connectionId: string) {

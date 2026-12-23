@@ -20,7 +20,9 @@ from app.connections import (
     CredentialsError,
     DatabaseTimeoutError,
     DatabaseUnreachableError,
+    IngestInProgressError,
     TenantConnectionSummary,
+    TooManyTablesError,
 )
 from app.main import app
 from app.providers import ModelInfo
@@ -129,7 +131,7 @@ def send(monkeypatch):
 
 
 PIPELINE = "app.services.query.run_pipeline"
-CREATE = "app.api.connections.create_and_ingest_connection"
+CREATE = "app.api.connections.start_connection"
 VALIDATE_KEY = "app.services.models.get_llm_provider"
 SIGNED_IN = _token()
 BYOK = {**SIGNED_IN, **OWN_KEY}
@@ -203,11 +205,14 @@ CASES = [
     (404, "not_found", _query(FULL, USER_DB_QUESTION, fakes=GONE)),
     (404, "not_found", _query(FULL, {**USER_DB_QUESTION, "db": "other"})),
     (404, "not_found", _create(ConnectionNotFoundError())),
+    (404, "not_found", ("GET", "/api/ingest-jobs/not-a-uuid", {"headers": SIGNED_IN})),
     (404, "dataset_not_found", _query(fakes=NO_DATASET)),
     (405, "method_not_allowed", ("PUT", "/health", {})),
     (409, "connection_limit", _create(ConnectionLimitError())),
+    (409, "ingest_in_progress", _create(IngestInProgressError())),
     (409, "connection_not_ready", _query(FULL, USER_DB_QUESTION, fakes=NOT_READY)),
     (409, "schema_stale", _query(FULL, USER_DB_QUESTION, fakes=EXPIRED)),
+    (422, "too_many_tables", _create(TooManyTablesError(200))),
     (422, "validation_error", _query(json={"question": ""})),
     (429, "free_tier_exhausted", _query(limiter=_Limiter(blocked="free:"))),
     (429, "rate_limited", _query(BYOK, limiter=_Limiter(blocked="byok:"))),
@@ -243,4 +248,4 @@ def test_error_has_a_detail_and_a_code(send, status, code, request_):
     body = response.json()
     assert (response.status_code, body["code"]) == (status, code)
     assert body["detail"]
-    assert isinstance(body["detail"], list if status == 422 else str)
+    assert isinstance(body["detail"], list if code == "validation_error" else str)

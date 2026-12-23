@@ -13,6 +13,7 @@ from app.api import account, connections, health, llm, query
 from app.api.errors import install_error_handlers
 from app.config import get_settings, reset_request_id, set_request_id
 from app.connections import reap_expired_and_stale_connections
+from app.connections.worker import IngestWorker
 from app.db import close_pool
 from app.embedding import get_embedding_model
 from app.providers import ModelListCache
@@ -39,7 +40,10 @@ async def lifespan(app: FastAPI):
         await asyncio.to_thread(get_embedding_model)
         logger.info("embedding_model_preload_completed model=%s", settings.embedding_model)
     reap_expired_and_stale_connections(settings)
+    app.state.ingest_worker = IngestWorker(settings, app.state.metrics)
+    app.state.ingest_worker.wake()
     yield
+    await asyncio.to_thread(app.state.ingest_worker.stop)
     if app.state.redis is not None:
         await app.state.redis.aclose()
     close_pool()

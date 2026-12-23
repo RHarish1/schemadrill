@@ -636,6 +636,11 @@ footer b { margin: 0 7px; color: #d8f36b; }
   align-items: center;
   gap: 8px;
 }
+.connection-item-status {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: #ffd480;
+}
 .connection-meta,
 .connection-item-meta {
   margin-top: 8px;

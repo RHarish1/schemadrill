@@ -14,9 +14,10 @@ Question        app.api.query -> app.services.query -> app.pipeline
 
 Connect a DB    app.api.connections -> app.connections.service
                   -> app.connections.validate      (URL, SSRF, TLS, role checks)
-                  -> app.connections.ingest -> app.schema, app.embedding
+                  -> app.connections.ingest -> app.schema   (reads the tables)
+                  -> app.connections.jobs                   (queues the embedding)
 
-Ingest jobs     app.connections.worker -> app.connections.jobs, app.embedding   (not switched on yet)
+Ingest jobs     app.connections.worker -> app.connections.jobs, app.embedding
 
 Demo ingestion  ingest.schema_ingest -> app.schema, app.embedding
 
@@ -29,7 +30,7 @@ Evaluation      evaluation.runner -> evaluation.live -> app.pipeline, evaluation
 
 | Module | Responsibility | Notes |
 | --- | --- | --- |
-| `app/main.py` | Creates the app: startup, request IDs, routers, frontend files | Startup preloads the embedding model and runs the reaper. Unhandled errors become a generic 500 |
+| `app/main.py` | Creates the app: startup, request IDs, routers, frontend files | Startup preloads the embedding model, runs the reaper and starts the ingestion worker. Unhandled errors become a generic 500 |
 | `app/api/` | Endpoints: `health`, `account`, `llm`, `connections`, `query` | Reads the request and calls a service. No business rules |
 | `app/api/deps.py` | Settings, sign-in and credential headers for endpoints | Sign-in is checked before the request's fields, and adds new users to the database |
 | `app/api/errors.py` | `ApiError`, its response, and the mapping from connection and Gemini failures | Endpoints and services raise `ApiError`; one handler builds the response |
@@ -103,9 +104,9 @@ views. Rejections shown to users don't name restricted tables.
 | --- | --- |
 | `app/connections/validate.py` | Parses the URL, allows only configured hosts on port 5432, checks every resolved address, pins one, connects with `verify-full` TLS in a read-only transaction, and checks that the role is read-only |
 | `app/connections/service.py` | Connection lifecycle: create, list, get, re-ingest, delete, and the reaper |
-| `app/connections/ingest.py` | `ingest_user_schemas()`: reads DDL, embeds it, and writes `tenant_schema_embeddings` |
-| `app/connections/jobs.py` | The ingestion queue: add, claim, renew, finish, fail and release a job. Not used yet |
-| `app/connections/worker.py` | `IngestWorker`: one background thread per server that runs queued jobs. Not started yet |
+| `app/connections/ingest.py` | `read_table_definitions()`: reads the DDL of every table the role can see |
+| `app/connections/jobs.py` | The ingestion queue: add, claim, renew, finish, fail and release a job |
+| `app/connections/worker.py` | `IngestWorker`: one background thread per server that embeds queued tables and writes `tenant_schema_embeddings` |
 
 When this runs, its limits, its failure behaviour and known problems are in
 [ingestion.md](ingestion.md).
@@ -132,6 +133,7 @@ scripts on first sign-in, and loads both dataset scripts for each new user.
 | `auth.ts` | Neon Auth client, token refresh, cross-tab sign-out, draft preservation |
 | `services/api.ts` | API client, timeouts, 401 retry, error events |
 | `llmKey.ts` | LLM key in memory only; model preferences in `sessionStorage` |
+| `ingestStatus.js` | Messages for a connection that is being prepared or has failed |
 | `dbCreds.js` | Connection strings, **including passwords**, in memory and `sessionStorage` |
 | `components/ConnectionsModal.jsx` | Connect, re-ingest, reconnect and disconnect |
 | `components/SettingsModal.jsx` | LLM key and model selection |
