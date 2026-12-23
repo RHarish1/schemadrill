@@ -74,6 +74,11 @@ def provision_user(
         is_new_user = cursor.fetchone() is not None
         if is_new_user:
             if not _is_readonly_role(database_url):
+                # The scripts grant permissions, and PostgreSQL fails if two transactions change
+                # the same ones at once. New users take turns until each one commits.
+                connection.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended('demo_datasets', 0))"
+                )
                 for script in _DEFAULT_DATASET_SCRIPTS:
                     connection.execute(script)
             connection.cursor().executemany(
