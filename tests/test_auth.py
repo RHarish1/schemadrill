@@ -33,6 +33,7 @@ def _configure_auth(
     )
     monkeypatch.setattr("app.auth.get_settings", lambda: settings)
     monkeypatch.setattr("app.main.get_settings", lambda: settings)
+    monkeypatch.setattr("app.api.deps.get_settings", lambda: settings)
     fake_jwks = SimpleNamespace(
         get_signing_key_from_jwt=lambda _token: SimpleNamespace(key=public_key)
     )
@@ -169,9 +170,9 @@ def test_endpoints_provision_email_and_display_name_and_expose_me(monkeypatch):
         provision_calls.append((user_id, email, display_name))
         return False
 
-    monkeypatch.setattr("app.main.provision_user", fake_provision_user)
+    monkeypatch.setattr("app.api.deps.provision_user", fake_provision_user)
     monkeypatch.setattr(
-        "app.main.get_user",
+        "app.api.account.get_user",
         lambda user_id, settings=None: AuthenticatedUser(
             user_id=user_id,
             email="carol@example.com",

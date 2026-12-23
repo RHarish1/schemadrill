@@ -47,7 +47,8 @@ def _make_auth(monkeypatch, *, sub: str = "user-2b-1", settings: Settings | None
     )
     monkeypatch.setattr("app.auth.get_settings", lambda: effective_settings)
     monkeypatch.setattr("app.main.get_settings", lambda: effective_settings)
-    monkeypatch.setattr("app.main.provision_user", lambda *args, **kwargs: False)
+    monkeypatch.setattr("app.api.deps.get_settings", lambda: effective_settings)
+    monkeypatch.setattr("app.api.deps.provision_user", lambda *args, **kwargs: False)
     monkeypatch.setattr("app.main.reap_expired_and_stale_connections", lambda *args, **kwargs: None)
     fake_jwks = SimpleNamespace(
         get_signing_key_from_jwt=lambda _token: SimpleNamespace(key=public_key)

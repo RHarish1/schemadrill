@@ -5,8 +5,6 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
-from urllib.parse import unquote
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
@@ -14,65 +12,46 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import SecretStr
 from redis import asyncio as redis_asyncio
 
-from app.auth import current_user, current_user_id
+from app.api import account, connections, health, llm
+from app.api.deps import AppSettings, LlmHeaders, SignedInUser
+from app.api.errors import ApiError, api_error_handler, connection_error, provider_error
 from app.config import (
     get_request_id,
     get_settings,
-    reset_active_db_url,
     reset_active_llm_key,
     reset_request_id,
-    set_active_db_url,
     set_active_llm_key,
     set_request_id,
 )
 from app.connections import (
-    ConnectionLimitError,
     ConnectionMismatchError,
     ConnectionNotFoundError,
     CredentialsError,
     DatabaseTimeoutError,
     DatabaseUnreachableError,
     TenantConnectionSummary,
-    create_and_ingest_connection,
-    delete_connection,
     get_connection,
-    inspect_connection,
-    list_connections,
-    parse_and_validate_db_url,
     reap_expired_and_stale_connections,
-    reingest_connection,
 )
 from app.db import close_pool
 from app.embedding import get_embedding_model
-from app.llm_client import ModelRoutingState, provider_metrics
+from app.llm_client import ModelRoutingState
 from app.models import (
-    AuthenticatedUser,
-    ConnectionResponse,
-    CreateConnectionRequest,
-    ExecutionTraceResponse,
-    ModelInfoResponse,
     QueryRequest,
     QueryResult,
-    ValidateKeyResponse,
 )
 from app.pipeline import run_pipeline
 from app.providers import (
-    ModelInfo,
     ModelListCache,
-    ProviderUnavailableError,
-    UnknownProviderError,
-    get_llm_provider,
 )
 from app.reliability import (
     InMemoryRateLimiter,
     RedisRateLimiter,
     ReliabilityMetrics,
-    classify_provider_error,
-    is_retryable_provider_error,
 )
-from app.tenant import get_user, provision_user, user_has_dataset
+from app.services.models import allowed_models, find_provider
+from app.tenant import user_has_dataset
 from app.trace import InternalTrace, build_public_execution_trace
-from evaluation.datasets import dataset_catalog
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +81,9 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="SchemaDrill", version="0.8.1", lifespan=lifespan)
+app.add_exception_handler(ApiError, api_error_handler)
+for module in (health, account, llm, connections):
+    app.include_router(module.router)
 
 
 def _derive_request_id(request: Request) -> str:
@@ -141,330 +123,10 @@ async def request_context_middleware(request: Request, call_next):
     return response
 
 
-@app.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok"}
-
-
-@app.get("/api/me", response_model=AuthenticatedUser)
-def me(request: Request) -> AuthenticatedUser:
-    settings = get_settings()
-    user = current_user(request)
-    provision_user(
-        user.user_id,
-        settings,
-        email=user.email,
-        display_name=user.display_name,
-    )
-    return get_user(user.user_id, settings) or user
-
-
-@app.get("/api/datasets")
-def datasets(request: Request) -> dict[str, list[dict[str, object]]]:
-    settings = get_settings()
-    user = current_user(request)
-    provision_user(
-        user.user_id,
-        settings,
-        email=user.email,
-        display_name=user.display_name,
-    )
-    return {"datasets": dataset_catalog()}
-
-
-@app.get("/metrics")
-def metrics(request: Request) -> dict[str, int]:
-    current_user_id(request)
-    values = provider_metrics.snapshot()
-    values.update(app.state.metrics.snapshot())
-    return values
-
-
-_INVALID_KEY_DETAIL = "Your Gemini key was rejected. Update it in Settings."
 _FREE_TIER_EXHAUSTED_DETAIL = (
     "Free tier limit reached. Add your own Gemini API key in Settings to continue "
     "with your own quota."
 )
-
-
-def _extract_llm_credentials(request: Request) -> tuple[str, SecretStr | None, bool]:
-    raw_provider = request.headers.get("X-LLM-Provider")
-    provider_specified = raw_provider is not None and bool(raw_provider.strip())
-    provider_name = (raw_provider or "gemini").strip().lower()
-    raw_key = (request.headers.get("X-LLM-Api-Key") or "").strip()
-    api_key = SecretStr(raw_key) if raw_key else None
-    return provider_name, api_key, provider_specified
-
-
-def _extract_db_url(request: Request) -> SecretStr | None:
-    raw_db_url = request.headers.get("X-DB-Url", "").strip()
-    if not raw_db_url:
-        return None
-    # unquote percent-encoded postgres URI
-    decoded = unquote(raw_db_url)
-    return SecretStr(decoded)
-
-
-def _static_fallback_models(settings) -> list[ModelInfo]:
-    seen: set[str] = set()
-    models: list[ModelInfo] = []
-    for model_id in [*settings.gemini_fallback_models, settings.model_name]:
-        clean = (model_id or "").strip()
-        if clean and clean not in seen:
-            seen.add(clean)
-            models.append(ModelInfo(id=clean, display_name=clean))
-    return models
-
-
-async def _resolve_allowed_models(
-    *,
-    application,
-    provider,
-    api_key: SecretStr,
-    settings,
-) -> tuple[list[ModelInfo], JSONResponse | None]:
-    cached = application.state.model_cache.get(
-        provider.name,
-        api_key,
-        settings.llm_key_fingerprint_pepper,
-    )
-    if cached is not None:
-        return cached, None
-    try:
-        models = await asyncio.to_thread(provider.validate_key, api_key)
-    except Exception as error:
-        info = classify_provider_error(error)
-        if info.category == "invalid_key":
-            application.state.metrics.increment("invalid_key_errors")
-            return [], JSONResponse(
-                status_code=403,
-                content={"code": "invalid_llm_key", "detail": _INVALID_KEY_DETAIL},
-            )
-        if is_retryable_provider_error(error):
-            return _static_fallback_models(settings), None
-        raise HTTPException(
-            status_code=503,
-            detail="Could not validate API key with provider. Please try again.",
-        ) from error
-    application.state.model_cache.set(
-        provider.name,
-        api_key,
-        settings.llm_key_fingerprint_pepper,
-        models,
-    )
-    return models, None
-
-
-def _error_response_with_trace(
-    *,
-    status_code: int,
-    detail: str,
-    code: str | None = None,
-    headers: dict[str, str] | None = None,
-    execution_trace: ExecutionTraceResponse | None = None,
-) -> JSONResponse | None:
-    if execution_trace is None and code is None:
-        return None
-    content: dict[str, object] = {"detail": detail}
-    if code is not None:
-        content["code"] = code
-    if execution_trace is not None:
-        content["execution_trace"] = execution_trace.model_dump()
-    return JSONResponse(
-        status_code=status_code,
-        content=content,
-        headers=headers,
-    )
-
-
-def _handle_classified_query_error(
-    error: Exception,
-    *,
-    request_id: str,
-    db: str,
-    elapsed_ms: float,
-    metrics: ReliabilityMetrics,
-    tier: Literal["free", "byok"] = "free",
-    execution_trace: ExecutionTraceResponse | None = None,
-    rate_limit_remaining: int | None = None,
-) -> JSONResponse:
-    info = classify_provider_error(error)
-    extra_headers: dict[str, str] = {}
-    if rate_limit_remaining is not None:
-        extra_headers["X-RateLimit-Remaining"] = str(rate_limit_remaining)
-
-    if info.category == "invalid_key":
-        metrics.increment("invalid_key_errors")
-        logger.warning(
-            "query_invalid_llm_key request_id=%s db=%s duration_ms=%.0f error_type=%s "
-            "root_error_type=%s status_code=%s detail=%r",
-            request_id,
-            db,
-            elapsed_ms,
-            type(error).__name__,
-            info.root_error_type,
-            info.status_code,
-            info.detail,
-        )
-        return _error_response_with_trace(
-            status_code=403,
-            detail=_INVALID_KEY_DETAIL,
-            code="invalid_llm_key",
-            headers=extra_headers or None,
-            execution_trace=execution_trace,
-        )
-
-    if info.category == "rate_limit":
-        metrics.increment("provider_rate_limits")
-        logger.warning(
-            "query_provider_rate_limited request_id=%s db=%s tier=%s duration_ms=%.0f "
-            "error_type=%s root_error_type=%s status_code=%s retry_after=%s detail=%r",
-            request_id,
-            db,
-            tier,
-            elapsed_ms,
-            type(error).__name__,
-            info.root_error_type,
-            info.status_code,
-            info.retry_after_seconds,
-            info.detail,
-        )
-        if info.retry_after_seconds is not None:
-            extra_headers["Retry-After"] = str(info.retry_after_seconds)
-        if tier == "byok":
-            code: str | None = "llm_quota_exceeded"
-            detail = (
-                "Your Gemini API key quota was exceeded. Wait a moment, switch models, "
-                "or check your Google AI quota."
-            )
-        else:
-            code = None
-            detail = (
-                "The free tier AI model is temporarily busy. Please try again in a moment "
-                "or add your own Gemini API key in Settings."
-            )
-        response = _error_response_with_trace(
-            status_code=429,
-            detail=detail,
-            code=code,
-            headers=extra_headers or None,
-            execution_trace=execution_trace,
-        )
-        if response is not None:
-            return response
-        raise HTTPException(
-            status_code=429,
-            detail=detail,
-            headers=extra_headers or None,
-        ) from error
-
-    if info.category == "unavailable":
-        metrics.increment("provider_unavailable")
-        logger.warning(
-            "query_provider_unavailable request_id=%s db=%s duration_ms=%.0f error_type=%s "
-            "root_error_type=%s status_code=%s retry_after=%s detail=%r",
-            request_id,
-            db,
-            elapsed_ms,
-            type(error).__name__,
-            info.root_error_type,
-            info.status_code,
-            info.retry_after_seconds,
-            info.detail,
-        )
-        if info.retry_after_seconds is not None:
-            extra_headers["Retry-After"] = str(info.retry_after_seconds)
-        detail = "The AI model is temporarily busy or unavailable. Please try again in a moment."
-        response = _error_response_with_trace(
-            status_code=503,
-            detail=detail,
-            headers=extra_headers or None,
-            execution_trace=execution_trace,
-        )
-        if response is not None:
-            return response
-        raise HTTPException(
-            status_code=503,
-            detail=detail,
-            headers=extra_headers or None,
-        ) from error
-
-    metrics.increment("query_failures")
-    logger.exception(
-        "query_failed request_id=%s db=%s duration_ms=%.0f error_type=%s "
-        "root_error_type=%s status_code=%s",
-        request_id,
-        db,
-        elapsed_ms,
-        type(error).__name__,
-        info.root_error_type,
-        info.status_code,
-    )
-    response = _error_response_with_trace(
-        status_code=500,
-        detail="Query failed",
-        headers=extra_headers or None,
-        execution_trace=execution_trace,
-    )
-    if response is not None:
-        return response
-    raise HTTPException(status_code=500, detail="Query failed") from error
-
-
-@app.post("/api/llm/validate", response_model=ValidateKeyResponse)
-async def validate_llm_key(request: Request) -> ValidateKeyResponse | JSONResponse:
-    settings = get_settings()
-    request_id = get_request_id()
-    user = current_user(request)
-    provider_name, api_key, _ = _extract_llm_credentials(request)
-    key_token = set_active_llm_key(api_key)
-    try:
-        if api_key is None:
-            raise HTTPException(status_code=400, detail="Missing X-LLM-Api-Key header.")
-        try:
-            provider = get_llm_provider(provider_name)
-        except (UnknownProviderError, ProviderUnavailableError) as error:
-            raise HTTPException(status_code=400, detail=str(error)) from error
-
-        application = request.app
-        try:
-            rate_result = await application.state.rate_limiter.check(
-                f"validate:{user.user_id}",
-                settings.key_validate_limit,
-                60,
-            )
-        except Exception as error:
-            logger.warning(
-                "rate_limiter_unavailable request_id=%s error_type=%s",
-                request_id,
-                type(error).__name__,
-            )
-            if not settings.redis_fail_open:
-                raise HTTPException(status_code=503, detail="Rate limiter unavailable") from error
-            rate_result = None
-
-        if rate_result is not None and not rate_result.allowed:
-            application.state.metrics.increment("key_validate_rejections")
-            raise HTTPException(
-                status_code=429,
-                detail="Too many key validation attempts. Please wait a minute and try again.",
-                headers={"Retry-After": str(rate_result.retry_after)},
-            )
-
-        models, error_response = await _resolve_allowed_models(
-            application=application,
-            provider=provider,
-            api_key=api_key,
-            settings=settings,
-        )
-        if error_response is not None:
-            return error_response
-        return ValidateKeyResponse(
-            valid=True,
-            models=[ModelInfoResponse(id=m.id, display_name=m.display_name) for m in models],
-        )
-    finally:
-        reset_active_llm_key(key_token)
 
 
 @app.post("/query", response_model=QueryResult)
@@ -472,20 +134,14 @@ async def query(
     request: Request,
     payload: QueryRequest,
     response: Response,
+    user: SignedInUser,
+    settings: AppSettings,
+    llm_headers: LlmHeaders,
 ) -> QueryResult | JSONResponse:
-    settings = get_settings()
     request_id = get_request_id()
-    user = current_user(request)
     user_id = user.user_id
-    provision_user(
-        user_id,
-        settings,
-        email=user.email,
-        display_name=user.display_name,
-    )
-
-    provider_name, api_key, provider_specified = _extract_llm_credentials(request)
-    tier: Literal["free", "byok"] = "byok" if api_key is not None else "free"
+    api_key = llm_headers.api_key
+    tier = llm_headers.tier
 
     conn_summary: TenantConnectionSummary | None = None
     raw_db_url: SecretStr | None = None
@@ -550,11 +206,8 @@ async def query(
     key_token = set_active_llm_key(api_key)
     try:
         provider = None
-        if tier == "byok" or provider_specified:
-            try:
-                provider = get_llm_provider(provider_name)
-            except (UnknownProviderError, ProviderUnavailableError) as error:
-                raise HTTPException(status_code=400, detail=str(error)) from error
+        if tier == "byok" or llm_headers.provider_specified:
+            provider = find_provider(llm_headers.provider_name)
 
         application = request.app
         remaining_quota: int
@@ -652,16 +305,13 @@ async def query(
             effective_max_retries = payload.max_retries
             provider_max_attempts = settings.provider_max_attempts
             if payload.model is not None or payload.fallback_model is not None:
-                allowed_models, validation_error = await _resolve_allowed_models(
-                    application=application,
-                    provider=provider,
-                    api_key=api_key,
-                    settings=settings,
-                )
-                if validation_error is not None:
-                    validation_error.headers["X-RateLimit-Remaining"] = str(remaining_quota)
-                    return validation_error
-                allowed_ids = {m.id for m in allowed_models}
+                try:
+                    models = await allowed_models(application.state, settings, provider, api_key)
+                except ApiError as error:
+                    if error.code == "invalid_llm_key":
+                        error.headers = {"X-RateLimit-Remaining": str(remaining_quota)}
+                    raise
+                allowed_ids = {m.id for m in models}
                 if payload.model is not None and payload.model not in allowed_ids:
                     raise HTTPException(
                         status_code=400,
@@ -727,7 +377,7 @@ async def query(
             }
         )
         routing = ModelRoutingState(
-            provider_name=provider_name,
+            provider_name=llm_headers.provider_name,
             model_name=selected_model,
             fallback_model=selected_fallback,
             max_total_provider_calls=settings.max_total_provider_calls,
@@ -795,18 +445,11 @@ async def query(
                     if internal_trace.has_stages()
                     else None
                 )
-                timeout_response = _error_response_with_trace(
-                    status_code=504,
-                    detail="Query timed out",
+                raise ApiError(
+                    504,
+                    "Query timed out",
                     headers={"X-RateLimit-Remaining": str(remaining_quota)},
                     execution_trace=timeout_trace,
-                )
-                if timeout_response is not None:
-                    return timeout_response
-                raise HTTPException(
-                    status_code=504,
-                    detail="Query timed out",
-                    headers={"X-RateLimit-Remaining": str(remaining_quota)},
                 ) from error
 
             if isinstance(
@@ -820,28 +463,24 @@ async def query(
             ):
                 if isinstance(error, DatabaseTimeoutError):
                     application.state.metrics.increment("user_db_timeouts")
-                conn_resp = _handle_connection_exception(
-                    error,
-                    user_id=user_id,
-                    request_id=request_id,
-                    metrics=application.state.metrics,
+                api_error = connection_error(
+                    error, user_id=user_id, metrics=application.state.metrics
                 )
-                conn_resp.headers["X-RateLimit-Remaining"] = str(remaining_quota)
-                return conn_resp
+                api_error.headers = {"X-RateLimit-Remaining": str(remaining_quota)}
+                raise api_error from error
 
             execution_trace = getattr(error, "_execution_trace", None)
             if execution_trace is None and internal_trace.has_stages():
                 execution_trace = build_public_execution_trace(internal_trace, finalize=True)
-            return _handle_classified_query_error(
+            raise provider_error(
                 error,
-                request_id=request_id,
                 db=payload.db,
+                tier=tier,
                 elapsed_ms=elapsed_ms,
                 metrics=application.state.metrics,
-                tier=tier,
                 execution_trace=execution_trace,
                 rate_limit_remaining=remaining_quota,
-            )
+            ) from error
         finally:
             if slot_held:
                 application.state.query_slots.release()
@@ -863,286 +502,6 @@ async def query(
         return result
     finally:
         reset_active_llm_key(key_token)
-
-
-# ---------------------------------------------------------------------------
-# Connection endpoints
-# ---------------------------------------------------------------------------
-
-
-def _handle_connection_exception(
-    error: Exception, user_id: str, request_id: str, metrics: ReliabilityMetrics
-) -> JSONResponse:
-    if isinstance(error, CredentialsError):
-        metrics.increment("db_credentials_rejected")
-        logger.warning(
-            "connection_credentials_rejected request_id=%s user_id=%s code=%s detail=%s",
-            request_id,
-            user_id,
-            error.code,
-            error.message[:120],
-        )
-        return JSONResponse(
-            status_code=403,
-            content={"code": error.code, "detail": error.message},
-        )
-    if isinstance(error, ConnectionMismatchError):
-        metrics.increment("db_credentials_rejected")
-        logger.warning(
-            "connection_mismatch request_id=%s user_id=%s detail=%s",
-            request_id,
-            user_id,
-            error.message,
-        )
-        return JSONResponse(
-            status_code=403,
-            content={"code": error.code, "detail": error.message},
-        )
-    if isinstance(error, DatabaseUnreachableError):
-        metrics.increment("user_db_unreachable")
-        logger.warning(
-            "connection_db_unreachable request_id=%s user_id=%s detail=%s",
-            request_id,
-            user_id,
-            error.message[:120],
-        )
-        return JSONResponse(
-            status_code=503,
-            content={"code": error.code, "detail": error.message},
-        )
-    if isinstance(error, DatabaseTimeoutError):
-        metrics.increment("ingest_failures")
-        logger.warning(
-            "connection_db_timeout request_id=%s user_id=%s detail=%s",
-            request_id,
-            user_id,
-            error.message,
-        )
-        return JSONResponse(
-            status_code=504,
-            content={"code": error.code, "detail": error.message},
-        )
-    if isinstance(error, ConnectionLimitError):
-        logger.warning(
-            "connection_limit_reached request_id=%s user_id=%s detail=%s",
-            request_id,
-            user_id,
-            error.message,
-        )
-        return JSONResponse(
-            status_code=409,
-            content={"code": error.code, "detail": error.message},
-        )
-    if isinstance(error, ConnectionNotFoundError):
-        return JSONResponse(
-            status_code=404,
-            content={"code": error.code, "detail": error.message},
-        )
-    metrics.increment("ingest_failures")
-    logger.exception(
-        "connection_operation_failed request_id=%s user_id=%s error_type=%s",
-        request_id,
-        user_id,
-        type(error).__name__,
-    )
-    return JSONResponse(
-        status_code=500,
-        content={"detail": "Connection operation failed"},
-    )
-
-
-async def _rate_limit_connection_mutation(request: Request, user_id: str) -> None:
-    settings = get_settings()
-    request_id = get_request_id()
-    try:
-        rate_result = await request.app.state.rate_limiter.check(
-            f"conn_mutation:{user_id}",
-            settings.connection_mutation_limit,
-            60,
-        )
-    except Exception as error:
-        logger.warning(
-            "rate_limiter_unavailable request_id=%s error_type=%s", request_id, type(error).__name__
-        )
-        if not settings.redis_fail_open:
-            raise HTTPException(status_code=503, detail="Rate limiter unavailable") from error
-        rate_result = None
-
-    if rate_result is not None and not rate_result.allowed:
-        raise HTTPException(
-            status_code=429,
-            detail="Too many connection mutation requests. Please wait a minute and try again.",
-            headers={"Retry-After": str(rate_result.retry_after)},
-        )
-
-
-@app.post("/api/connections/inspect")
-async def inspect_db_connection(request: Request) -> Response:
-    settings = get_settings()
-    request_id = get_request_id()
-    user = current_user(request)
-    user_id = user.user_id
-    provision_user(user_id, settings, email=user.email, display_name=user.display_name)
-
-    db_url_secret = _extract_db_url(request)
-    if db_url_secret is None:
-        return JSONResponse(
-            status_code=403,
-            content={"code": "db_credentials_required", "detail": "Missing X-DB-Url header"},
-        )
-
-    db_token = set_active_db_url(db_url_secret)
-    try:
-        parsed_info = parse_and_validate_db_url(db_url_secret, settings=settings)
-        summaries = await asyncio.to_thread(inspect_connection, parsed_info, settings)
-        return JSONResponse(
-            content={
-                "schemas": [
-                    {"schema_name": s.schema_name, "table_count": s.table_count} for s in summaries
-                ]
-            }
-        )
-    except Exception as e:
-        return _handle_connection_exception(
-            e, user_id=user_id, request_id=request_id, metrics=request.app.state.metrics
-        )
-    finally:
-        reset_active_db_url(db_token)
-
-
-@app.post("/api/connections")
-async def create_connection(
-    request: Request,
-    payload: CreateConnectionRequest,
-) -> Response:
-    settings = get_settings()
-    request_id = get_request_id()
-    user = current_user(request)
-    user_id = user.user_id
-    provision_user(user_id, settings, email=user.email, display_name=user.display_name)
-
-    await _rate_limit_connection_mutation(request, user_id)
-
-    db_url_secret = _extract_db_url(request)
-    if db_url_secret is None:
-        return JSONResponse(
-            status_code=403,
-            content={"code": "db_credentials_required", "detail": "Missing X-DB-Url header"},
-        )
-
-    db_token = set_active_db_url(db_url_secret)
-    try:
-        parsed_info = parse_and_validate_db_url(db_url_secret, settings=settings)
-        summary = await asyncio.to_thread(
-            create_and_ingest_connection,
-            user_id,
-            payload.label,
-            payload.schemas,
-            parsed_info,
-            settings,
-        )
-        request.app.state.metrics.increment("connections_created")
-        logger.info(
-            "connection_created request_id=%s user_id=%s connection_id=%s host=%s tables=%d",
-            request_id,
-            user_id,
-            summary.id,
-            summary.host,
-            summary.table_count,
-        )
-        return JSONResponse(content=ConnectionResponse(**summary.__dict__).model_dump(mode="json"))
-    except Exception as e:
-        return _handle_connection_exception(
-            e, user_id=user_id, request_id=request_id, metrics=request.app.state.metrics
-        )
-    finally:
-        reset_active_db_url(db_token)
-
-
-@app.get("/api/connections")
-async def list_user_connections(request: Request) -> Response:
-    settings = get_settings()
-    user = current_user(request)
-    user_id = user.user_id
-    provision_user(user_id, settings, email=user.email, display_name=user.display_name)
-
-    summaries = await asyncio.to_thread(list_connections, user_id, settings)
-    data = [ConnectionResponse(**s.__dict__).model_dump(mode="json") for s in summaries]
-    return JSONResponse(content=data)
-
-
-@app.post("/api/connections/{connection_id}/reingest")
-async def reingest_user_connection(
-    connection_id: str,
-    request: Request,
-) -> Response:
-    settings = get_settings()
-    request_id = get_request_id()
-    user = current_user(request)
-    user_id = user.user_id
-    provision_user(user_id, settings, email=user.email, display_name=user.display_name)
-
-    await _rate_limit_connection_mutation(request, user_id)
-
-    db_url_secret = _extract_db_url(request)
-    if db_url_secret is None:
-        return JSONResponse(
-            status_code=403,
-            content={"code": "db_credentials_required", "detail": "Missing X-DB-Url header"},
-        )
-
-    db_token = set_active_db_url(db_url_secret)
-    try:
-        parsed_info = parse_and_validate_db_url(db_url_secret, settings=settings)
-        summary = await asyncio.to_thread(
-            reingest_connection,
-            connection_id,
-            user_id,
-            parsed_info,
-            settings,
-        )
-        logger.info(
-            "connection_reingested request_id=%s user_id=%s connection_id=%s tables=%d",
-            request_id,
-            user_id,
-            summary.id,
-            summary.table_count,
-        )
-        return JSONResponse(content=ConnectionResponse(**summary.__dict__).model_dump(mode="json"))
-    except Exception as e:
-        return _handle_connection_exception(
-            e, user_id=user_id, request_id=request_id, metrics=request.app.state.metrics
-        )
-    finally:
-        reset_active_db_url(db_token)
-
-
-@app.delete("/api/connections/{connection_id}")
-async def delete_user_connection(
-    connection_id: str,
-    request: Request,
-) -> Response:
-    settings = get_settings()
-    request_id = get_request_id()
-    user = current_user(request)
-    user_id = user.user_id
-    provision_user(user_id, settings, email=user.email, display_name=user.display_name)
-
-    await _rate_limit_connection_mutation(request, user_id)
-
-    try:
-        await asyncio.to_thread(delete_connection, connection_id, user_id, settings)
-        logger.info(
-            "connection_deleted request_id=%s user_id=%s connection_id=%s",
-            request_id,
-            user_id,
-            connection_id,
-        )
-        return JSONResponse(content={"ok": True})
-    except Exception as e:
-        return _handle_connection_exception(
-            e, user_id=user_id, request_id=request_id, metrics=request.app.state.metrics
-        )
 
 
 frontend_directory = Path(__file__).resolve().parent.parent / "frontend" / "dist"

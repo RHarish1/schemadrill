@@ -29,11 +29,12 @@ def _auth_headers(monkeypatch) -> dict[str, str]:
     )
     monkeypatch.setattr("app.auth.get_settings", lambda: settings)
     monkeypatch.setattr("app.main.get_settings", lambda: settings)
+    monkeypatch.setattr("app.api.deps.get_settings", lambda: settings)
     fake_jwks = SimpleNamespace(
         get_signing_key_from_jwt=lambda _token: SimpleNamespace(key=public_key)
     )
     monkeypatch.setattr("app.auth._jwks_client", lambda: fake_jwks)
-    monkeypatch.setattr("app.main.provision_user", lambda *args, **kwargs: False)
+    monkeypatch.setattr("app.api.deps.provision_user", lambda *args, **kwargs: False)
     monkeypatch.setattr("app.main.user_has_dataset", lambda *args, **kwargs: True)
 
     now = int(time.time())
@@ -81,7 +82,7 @@ def test_query_exposes_model_rate_limit_safely_and_logs_details(monkeypatch, cap
 
     monkeypatch.setattr("app.main.run_pipeline", raise_rate_limit)
 
-    with caplog.at_level("WARNING", logger="app.main"):
+    with caplog.at_level("WARNING", logger="app.api.errors"):
         with TestClient(app) as client:
             response = client.post(
                 "/query",
@@ -117,7 +118,7 @@ def test_query_exposes_model_unavailable_safely_and_logs_details(monkeypatch, ca
 
     monkeypatch.setattr("app.main.run_pipeline", raise_unavailable)
 
-    with caplog.at_level("WARNING", logger="app.main"):
+    with caplog.at_level("WARNING", logger="app.api.errors"):
         with TestClient(app) as client:
             response = client.post(
                 "/query",
@@ -143,7 +144,7 @@ def test_query_hides_internal_config_mistakes_and_logs_exception(monkeypatch, ca
 
     monkeypatch.setattr("app.main.run_pipeline", raise_config_error)
 
-    with caplog.at_level("ERROR", logger="app.main"):
+    with caplog.at_level("ERROR", logger="app.api.errors"):
         with TestClient(app) as client:
             response = client.post(
                 "/query",
@@ -195,7 +196,7 @@ def test_unhandled_endpoint_error_hides_internals_and_logs_traceback(monkeypatch
     def explode(*args, **kwargs):
         raise RuntimeError("secret db host password leaked")
 
-    monkeypatch.setattr("app.main.provision_user", explode)
+    monkeypatch.setattr("app.api.deps.provision_user", explode)
 
     with caplog.at_level("ERROR", logger="app.main"):
         with TestClient(app) as client:

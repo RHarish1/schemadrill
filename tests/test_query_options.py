@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 
 import jwt
+import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
 
@@ -44,11 +45,12 @@ def _configure_test_env(monkeypatch, *, base_settings: Settings | None = None):
     )
     monkeypatch.setattr("app.auth.get_settings", lambda: settings)
     monkeypatch.setattr("app.main.get_settings", lambda: settings)
+    monkeypatch.setattr("app.api.deps.get_settings", lambda: settings)
     fake_jwks = SimpleNamespace(
         get_signing_key_from_jwt=lambda _token: SimpleNamespace(key=public_key)
     )
     monkeypatch.setattr("app.auth._jwks_client", lambda: fake_jwks)
-    monkeypatch.setattr("app.main.provision_user", lambda *args, **kwargs: False)
+    monkeypatch.setattr("app.api.deps.provision_user", lambda *args, **kwargs: False)
     monkeypatch.setattr("app.main.user_has_dataset", lambda *args, **kwargs: True)
 
     now = int(time.time())
@@ -230,3 +232,15 @@ def test_query_validates_tuning_option_bounds(monkeypatch):
         ):
             response = client.post("/query", headers=headers, json=invalid_payload)
             assert response.status_code == 422
+
+
+@pytest.mark.parametrize("path", ["/query", "/api/connections"])
+def test_signed_out_request_is_rejected_before_its_fields_are_checked(monkeypatch, path):
+    _configure_test_env(monkeypatch)
+    with TestClient(app) as client:
+        response = client.post(path, json={"question": ""})
+        malformed = client.post(path, content="{oops", headers={"Content-Type": "application/json"})
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Authentication required"}
+    assert malformed.status_code == 422

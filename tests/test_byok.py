@@ -44,12 +44,13 @@ def _make_auth(monkeypatch, *, sub: str = "byok-user-1", settings: Settings | No
     )
     monkeypatch.setattr("app.auth.get_settings", lambda: effective_settings)
     monkeypatch.setattr("app.main.get_settings", lambda: effective_settings)
+    monkeypatch.setattr("app.api.deps.get_settings", lambda: effective_settings)
     monkeypatch.setattr("app.llm_client.get_settings", lambda: effective_settings)
     fake_jwks = SimpleNamespace(
         get_signing_key_from_jwt=lambda _token: SimpleNamespace(key=public_key)
     )
     monkeypatch.setattr("app.auth._jwks_client", lambda: fake_jwks)
-    monkeypatch.setattr("app.main.provision_user", lambda *args, **kwargs: False)
+    monkeypatch.setattr("app.api.deps.provision_user", lambda *args, **kwargs: False)
     monkeypatch.setattr("app.main.user_has_dataset", lambda *args, **kwargs: True)
 
     now = int(time.time())

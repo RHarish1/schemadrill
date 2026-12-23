@@ -64,11 +64,12 @@ def _auth_headers(monkeypatch) -> dict[str, str]:
     )
     monkeypatch.setattr("app.auth.get_settings", lambda: settings)
     monkeypatch.setattr("app.main.get_settings", lambda: settings)
+    monkeypatch.setattr("app.api.deps.get_settings", lambda: settings)
     fake_jwks = SimpleNamespace(
         get_signing_key_from_jwt=lambda _token: SimpleNamespace(key=public_key)
     )
     monkeypatch.setattr("app.auth._jwks_client", lambda: fake_jwks)
-    monkeypatch.setattr("app.main.provision_user", lambda *args, **kwargs: False)
+    monkeypatch.setattr("app.api.deps.provision_user", lambda *args, **kwargs: False)
     monkeypatch.setattr("app.main.user_has_dataset", lambda *args, **kwargs: True)
 
     now = int(time.time())

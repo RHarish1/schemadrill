@@ -42,7 +42,8 @@ def _make_auth(monkeypatch, *, sub: str = "test-user-1", settings: Settings | No
     )
     monkeypatch.setattr("app.auth.get_settings", lambda: effective_settings)
     monkeypatch.setattr("app.main.get_settings", lambda: effective_settings)
-    monkeypatch.setattr("app.main.provision_user", lambda *args, **kwargs: False)
+    monkeypatch.setattr("app.api.deps.get_settings", lambda: effective_settings)
+    monkeypatch.setattr("app.api.deps.provision_user", lambda *args, **kwargs: False)
     monkeypatch.setattr("app.main.reap_expired_and_stale_connections", lambda *args, **kwargs: None)
     fake_jwks = SimpleNamespace(
         get_signing_key_from_jwt=lambda _token: SimpleNamespace(key=public_key)
@@ -361,11 +362,11 @@ def test_inspect_endpoint_success(monkeypatch):
 
     # Mock validate and inspect_connection
     monkeypatch.setattr(
-        "app.main.parse_and_validate_db_url",
+        "app.api.connections.parse_and_validate_db_url",
         lambda *args, **kwargs: ParsedConnectionInfo("h", 5432, "d", "u", "p", "1.2.3.4", False),
     )
     monkeypatch.setattr(
-        "app.main.inspect_connection",
+        "app.api.connections.inspect_connection",
         lambda *args, **kwargs: [
             SimpleNamespace(schema_name="public", table_count=12),
             SimpleNamespace(schema_name="analytics", table_count=5),
@@ -389,7 +390,7 @@ def test_create_connection_success(monkeypatch):
     headers["X-DB-Url"] = quote(secret_url)
 
     monkeypatch.setattr(
-        "app.main.parse_and_validate_db_url",
+        "app.api.connections.parse_and_validate_db_url",
         lambda *args, **kwargs: ParsedConnectionInfo(
             "ep-cool.neon.tech", 5432, "neondb", "reader", "p", "1.2.3.4", False
         ),
@@ -413,7 +414,7 @@ def test_create_connection_success(monkeypatch):
         needs_credentials=True,
     )
     monkeypatch.setattr(
-        "app.main.create_and_ingest_connection", lambda *args, **kwargs: mock_summary
+        "app.api.connections.create_and_ingest_connection", lambda *args, **kwargs: mock_summary
     )
 
     with TestClient(app) as client:
@@ -435,7 +436,7 @@ def test_create_connection_limit_exceeded(monkeypatch):
     headers["X-DB-Url"] = quote("postgresql://reader:p@ep-cool.neon.tech/db")
 
     monkeypatch.setattr(
-        "app.main.parse_and_validate_db_url",
+        "app.api.connections.parse_and_validate_db_url",
         lambda *args, **kwargs: ParsedConnectionInfo(
             "ep-cool.neon.tech", 5432, "db", "reader", "p", "1.2.3.4", False
         ),
@@ -444,7 +445,7 @@ def test_create_connection_limit_exceeded(monkeypatch):
     def _raise_limit(*args, **kwargs):
         raise ConnectionLimitError("Maximum limit of 3 connections reached.")
 
-    monkeypatch.setattr("app.main.create_and_ingest_connection", _raise_limit)
+    monkeypatch.setattr("app.api.connections.create_and_ingest_connection", _raise_limit)
 
     with TestClient(app) as client:
         resp = client.post(
@@ -477,7 +478,9 @@ def test_list_connections(monkeypatch):
         is_expired=False,
         needs_credentials=True,
     )
-    monkeypatch.setattr("app.main.list_connections", lambda *args, **kwargs: [mock_summary])
+    monkeypatch.setattr(
+        "app.api.connections.list_connections", lambda *args, **kwargs: [mock_summary]
+    )
 
     with TestClient(app) as client:
         resp = client.get("/api/connections", headers=headers)
@@ -539,7 +542,7 @@ def test_reingest_connection_mismatch(monkeypatch):
     headers["X-DB-Url"] = quote("postgresql://different_reader:p@ep-diff.neon.tech/neondb")
 
     monkeypatch.setattr(
-        "app.main.parse_and_validate_db_url",
+        "app.api.connections.parse_and_validate_db_url",
         lambda *args, **kwargs: ParsedConnectionInfo(
             "ep-diff.neon.tech", 5432, "neondb", "different_reader", "p", "1.2.3.4", False
         ),
@@ -550,7 +553,7 @@ def test_reingest_connection_mismatch(monkeypatch):
             "Provided credentials do not match stored connection host, database, or role."
         )
 
-    monkeypatch.setattr("app.main.reingest_connection", _raise_mismatch)
+    monkeypatch.setattr("app.api.connections.reingest_connection", _raise_mismatch)
 
     with TestClient(app) as client:
         resp = client.post(
@@ -567,7 +570,7 @@ def test_delete_connection_tenant_isolation(monkeypatch):
     def _mock_delete(conn_id, user_id, settings):
         raise ConnectionNotFoundError("Connection not found")
 
-    monkeypatch.setattr("app.main.delete_connection", _mock_delete)
+    monkeypatch.setattr("app.api.connections.delete_connection", _mock_delete)
 
     # If user-a tries to delete user-b's connection, raises ConnectionNotFoundError
     with TestClient(app) as client:
