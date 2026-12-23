@@ -111,11 +111,11 @@ as evaluation:
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `REDIS_URL` | empty | Shared rate limits. Empty uses memory per instance |
-| `REDIS_FAIL_OPEN` | `false` | Allow requests if Redis fails. Never applies to free-tier queries |
+| `REDIS_FAIL_OPEN` | `false` | Allow requests if Redis fails. Never applies to free-tier queries, or to `RATE_LIMIT_REQUESTS`, which is always skipped |
 | `MAX_CONCURRENT_QUERIES` | 8 | Per instance |
 | `CONCURRENCY_WAIT_SECONDS` | 0.05 | Wait for a slot before `503` |
 | `LOG_LEVEL` | `INFO` | Root log level |
-| `RATE_LIMIT_REQUESTS`, `RATE_LIMIT_WINDOW_SECONDS` | 60, 60 | **Unused.** Nothing reads them |
+| `RATE_LIMIT_REQUESTS`, `RATE_LIMIT_WINDOW_SECONDS` | 60, 60 | All signed-in requests per user, per window. Skipped if Redis fails |
 
 `.env.example` lists only the common settings.
 

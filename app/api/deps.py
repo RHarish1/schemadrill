@@ -11,6 +11,7 @@ from app.auth import current_user
 from app.config import Settings, get_settings
 from app.models import AuthenticatedUser
 from app.services.models import LlmCredentials
+from app.services.quota import enforce_request_limit
 from app.tenant import provision_user
 
 
@@ -21,9 +22,19 @@ def app_settings() -> Settings:
 AppSettings = Annotated[Settings, Depends(app_settings)]
 
 
+async def user_within_request_limit(
+    request: Request,
+    user: Annotated[AuthenticatedUser, Depends(current_user)],
+    settings: AppSettings,
+) -> AuthenticatedUser:
+    await enforce_request_limit(request.app.state, settings, user.user_id)
+    return user
+
+
 # A plain function, so FastAPI runs its blocking database calls in a worker thread.
-def signed_in_user(request: Request, settings: AppSettings) -> AuthenticatedUser:
-    user = current_user(request)
+def signed_in_user(
+    user: Annotated[AuthenticatedUser, Depends(user_within_request_limit)], settings: AppSettings
+) -> AuthenticatedUser:
     provision_user(user.user_id, settings, email=user.email, display_name=user.display_name)
     return user
 

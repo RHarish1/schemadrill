@@ -1,5 +1,6 @@
 """Request limits, counted in Redis or in memory."""
 
+import asyncio
 import logging
 from datetime import UTC, datetime
 
@@ -10,6 +11,37 @@ from app.config import Settings, get_request_id
 from app.reliability import RateLimitResult
 
 logger = logging.getLogger(__name__)
+
+_REQUEST_LIMIT_TIMEOUT_SECONDS = 1.0
+
+
+async def enforce_request_limit(state: State, settings: Settings, user_id: str) -> None:
+    """Limit all of one user's requests, before any of them reaches our database.
+
+    This only guards against overload, so requests pass if the limiter is down or slow, whatever
+    REDIS_FAIL_OPEN says. Otherwise a Redis outage would take down every page.
+    """
+    try:
+        async with asyncio.timeout(_REQUEST_LIMIT_TIMEOUT_SECONDS):
+            result = await state.rate_limiter.check(
+                f"user:{user_id}", settings.rate_limit_requests, settings.rate_limit_window_seconds
+            )
+    except Exception as error:
+        logger.warning(
+            "request_limit_skipped request_id=%s error_type=%s",
+            get_request_id(),
+            type(error).__name__,
+        )
+        return
+    if not result.allowed:
+        state.metrics.increment("rate_limit_rejections")
+        logger.info("request_limit_rejected request_id=%s", get_request_id())
+        raise ApiError(
+            429,
+            "Too many requests. Please wait a moment and try again.",
+            code="rate_limited",
+            headers={"Retry-After": str(result.retry_after)},
+        )
 
 
 async def check_per_minute(

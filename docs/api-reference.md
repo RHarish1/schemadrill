@@ -124,7 +124,7 @@ also include `execution_trace`.
 | 429 | `free_tier_exhausted` | A free-tier limit was reached |
 | 429 | `llm_quota_exceeded` | Gemini limited the caller's key |
 | 429 | `llm_rate_limited` | Gemini limited SchemaDrill's own key |
-| 429 | `rate_limited` | BYOK, validation or connection-change limit |
+| 429 | `rate_limited` | Request, BYOK, validation or connection-change limit |
 | 500 | `internal_error` | Unexpected failure, or too many tables to ingest |
 | 503 | `auth_not_configured` | Sign-in isn't set up on the server |
 | 503 | `rate_limiter_unavailable` | The rate limiter is down |
@@ -144,10 +144,12 @@ also include `execution_trace`.
 | BYOK queries | 30 per minute | User |
 | Key validations | 5 per minute | User |
 | Connection create, re-ingest and delete | 10 per minute | User |
+| All signed-in requests, except key validation and `/metrics` | 60 per minute | User |
 | Concurrent queries | 8 | Server instance |
 | Concurrent user-database queries | 2 | User, per instance |
 
 Windows are fixed, not sliding. A `/query` request is counted before the model-selection and
-capacity checks, so a request those reject still uses quota. `inspect` is not rate limited. If
-Redis fails, free-tier queries are refused, and the others follow `REDIS_FAIL_OPEN`. Without
+capacity checks, so a request those reject still uses quota. The limit on all requests is
+checked right after sign-in, before the database is used. If Redis fails, free-tier queries are
+refused, the limit on all requests is skipped, and the others follow `REDIS_FAIL_OPEN`. Without
 `REDIS_URL`, limits are kept in memory per instance.
