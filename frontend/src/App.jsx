@@ -250,12 +250,8 @@ function App() {
       setSettingsInitialError(detail);
       setSettingsOpen(true);
     });
-    const unsubscribeInvalidDbCreds = onInvalidDbCreds(({ connectionId, message }) => {
-      setConnectionsActionHint({
-        connectionId,
-        mode: "reconnect",
-        message: message || "Your database credentials were rejected. Update them to continue.",
-      });
+    const unsubscribeInvalidDbCreds = onInvalidDbCreds((detail, connectionId) => {
+      setConnectionsActionHint({ connectionId, mode: "reconnect", message: detail });
     });
     const unsubscribeRateLimit = onRateLimitRemaining((remaining) => {
       setRateLimitRemaining(remaining);

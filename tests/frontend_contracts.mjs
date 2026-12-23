@@ -145,6 +145,8 @@ test("App.jsx implements cross-tab clear, error routing, disabled guard, and cha
   assert.match(appSrc, /clearAllDbCredentials\(\)/);
   assert.match(appSrc, /isQueryBlocked/);
   assert.match(appSrc, /db_credentials_rejected/);
+  // services/api.ts calls the listener with these two arguments, in this order.
+  assert.match(appSrc, /onInvalidDbCreds\(\(detail, connectionId\) =>/);
   assert.match(appSrc, /db_credentials_required/);
   assert.match(appSrc, /connection_mismatch/);
   assert.match(appSrc, /schema_stale/);
