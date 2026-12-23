@@ -99,7 +99,8 @@ script for review, and SchemaDrill never executes it.
 - [ ] Scan the logs for credentials outside the app as well, for example with Google's Sensitive Data Protection. Worth its cost for a paid product.
 
 ### Accuracy
-- [ ] Measure accuracy on BIRD Mini-Dev, as an honest starting score.
+- [ ] Measure accuracy on BIRD Mini-Dev, as an honest starting score. The [workflow](../evaluation/bird/README.md) is ready; the score is pending.
+- [ ] Find the right tables more often. With `top_k=6`, the search finds every needed table for 424 of BIRD's 500 questions. `top_k=10` or foreign-key expansion would reach 496. Measure the starting score first.
 - [ ] Then make the benchmark tougher, and improve the score on it.
 
 ### Phase 6: Extensions (discussed ideas, not commitments)

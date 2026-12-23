@@ -1,68 +1,80 @@
-"""Load BIRD Mini-Dev question files into SchemaDrill benchmark records."""
+"""Read BIRD Mini-Dev questions and pick a fair sample of them."""
 
 from __future__ import annotations
 
+import hashlib
 import json
+from collections import defaultdict
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+
+# birdsql/bird_mini_dev at the revision load.sh downloads. Another file is another benchmark.
+DATA_SHA256 = "ff8b561724d8e643bc906434e9e612cc43a782a385764f1c288ffe82c73cbc2c"
 
 
-def _value(item: dict[str, Any], *names: str) -> Any:
-    for name in names:
-        if name in item:
-            return item[name]
-    return None
+@dataclass(frozen=True)
+class BirdQuestion:
+    id: int
+    db: str
+    question: str
+    evidence: str
+    gold_sql: str
+    difficulty: str
+
+    @property
+    def prompt(self) -> str:
+        """The question with BIRD's hint in front, as in BIRD's own prompt."""
+        return f"{self.evidence}\n{self.question}" if self.evidence else self.question
 
 
-def load_questions(path: str | Path, limit: int | None = None) -> list[dict[str, Any]]:
-    """Load a standard BIRD JSON split or a normalized SchemaDrill JSON file.
-
-    BIRD uses ``question``, ``db_id`` and ``SQL``. The normalized form accepts
-    the existing ``gold_sql`` and ``db`` field names as well.
-    """
-    source = Path(path)
-    payload = json.loads(source.read_text(encoding="utf-8"))
-    if not isinstance(payload, list):
-        raise ValueError(f"BIRD question file must contain a JSON list: {source}")
-
-    questions: list[dict[str, Any]] = []
-    for index, item in enumerate(payload, start=1):
-        if not isinstance(item, dict):
-            raise ValueError(f"BIRD question {index} is not a JSON object")
-        question = _value(item, "question", "Question")
-        gold_sql = _value(item, "gold_sql", "SQL", "sql")
-        db = _value(item, "db", "db_id", "database")
-        if not isinstance(question, str) or not question.strip():
-            raise ValueError(f"BIRD question {index} is missing a question")
-        if not isinstance(gold_sql, str) or not gold_sql.strip():
-            raise ValueError(f"BIRD question {index} is missing SQL")
-        if not isinstance(db, str) or not db.strip():
-            raise ValueError(f"BIRD question {index} is missing db_id")
+def load_questions(path: str | Path, sha256: str | None = DATA_SHA256) -> list[BirdQuestion]:
+    content = Path(path).read_bytes()
+    if sha256 is not None and hashlib.sha256(content).hexdigest() != sha256:
+        raise ValueError(f"{path} is not the expected BIRD file. Run evaluation/bird/load.sh.")
+    questions = []
+    # Split on \n only: a question may contain other characters that splitlines() treats as breaks.
+    for number, line in enumerate(content.decode("utf-8").split("\n"), start=1):
+        if not line.strip():
+            continue
+        item = json.loads(line)
+        missing = [name for name in ("question_id", "db_id", "question", "SQL") if name not in item]
+        if missing:
+            raise ValueError(f"BIRD line {number} has no {', '.join(missing)}")
         questions.append(
-            {
-                "question_id": str(_value(item, "question_id", "id") or f"bird-{index:04d}"),
-                "db": db,
-                "question": question,
-                "gold_sql": gold_sql,
-                "difficulty": item.get("difficulty"),
-                "evidence": item.get("evidence", ""),
-                "dataset": "bird-mini-dev",
-            }
+            BirdQuestion(
+                id=item["question_id"],
+                db=item["db_id"],
+                question=item["question"],
+                evidence=item.get("evidence") or "",
+                gold_sql=item["SQL"],
+                difficulty=item.get("difficulty") or "unknown",
+            )
         )
-    return questions[:limit] if limit is not None else questions
+    return questions
 
 
-def find_split(root: str | Path, split: str = "dev") -> Path:
-    """Find a BIRD split using the common Mini-Dev filenames."""
-    directory = Path(root)
-    candidates = (
-        directory / f"{split}.json",
-        directory / "data" / f"{split}.json",
-        directory / "mini_dev" / f"{split}.json",
-        directory / "mini_dev" / f"{split}_mini.json",
-    )
-    for candidate in candidates:
-        if candidate.is_file():
-            return candidate
-    searched = ", ".join(str(candidate) for candidate in candidates)
-    raise FileNotFoundError(f"Could not find BIRD {split!r} split; searched: {searched}")
+def pick(questions: list[BirdQuestion], count: int) -> list[BirdQuestion]:
+    """Pick the same questions every time, with each database keeping its share.
+
+    The file is sorted by database, so the first N questions would leave most databases out.
+    """
+    if count < 1:
+        raise ValueError("Pick at least one question")
+    if count >= len(questions):
+        return list(questions)
+    by_db: dict[str, list[BirdQuestion]] = defaultdict(list)
+    for question in questions:
+        by_db[question.db].append(question)
+    shares = {db: count * len(group) / len(questions) for db, group in by_db.items()}
+    sizes = {db: int(share) for db, share in shares.items()}
+    by_remainder = sorted(shares, key=lambda db: (sizes[db] - shares[db], db))
+    for db in by_remainder[: count - sum(sizes.values())]:
+        sizes[db] += 1
+    chosen = {
+        question.id
+        for db, group in by_db.items()
+        for question in sorted(group, key=lambda q: hashlib.sha256(str(q.id).encode()).digest())[
+            : sizes[db]
+        ]
+    }
+    return [question for question in questions if question.id in chosen]

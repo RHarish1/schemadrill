@@ -119,7 +119,7 @@ The evaluator tests cover unordered rows, duplicate preservation, NULL values, n
 
 - Gold and generated wall-clock SQL execution times are collected. Plan cost, rows scanned, index usage, and other query-plan metrics are not yet collected; the evaluation models remain extensible for those fields.
 - pgvector is the only retrieval backend.
-- The comparator's unordered/multiset/column-order policy is explicit and tested, but should still be checked against the exact BIRD or Spider reference evaluator before reporting those benchmark numbers as official.
+- The comparator's unordered/multiset/column-order policy is explicit and tested, and stricter than BIRD's, which ignores repeated rows. BIRD runs use BIRD's own rule (`evaluation/bird/score.py`).
 - A first-pass error categorizer now labels common timeout, missing-object, missing-table, missing-column, invalid-function, type, connection, and other execution errors. Driver-specific SQLSTATE mapping remains a future refinement.
 - The benchmark's system metrics such as LLM tokens, latency, retries, and retrieval latency remain separate from SQL correctness and are not folded into EX.
 
@@ -150,9 +150,9 @@ The five-case packaged Chinook sanity run also returned `execution_accuracy=1.0`
 
 ## Dataset And CI Split
 
-The dataset-oriented entry point is `python -m evaluation.runner`. Chinook cases live in `evaluation/chinook/cases.json` and remain the fast deterministic regression set. BIRD Mini-Dev is documented under `evaluation/bird/` as an opt-in dataset; its data is not committed. The older `eval/` package has since been merged into `evaluation/`.
+The dataset-oriented entry point is `python -m evaluation.runner`. Chinook cases live in `evaluation/chinook/cases.json` and remain the fast deterministic regression set. BIRD Mini-Dev has its own command, `python -m evaluation.bird.run`, documented in `evaluation/bird/README.md`; its data is not committed. The older `eval/` package has since been merged into `evaluation/`.
 
-Normal CI runs unit/evaluator tests, Docker/pgvector infrastructure checks, and `evaluation.runner --gold-as-generated` for the seeded Chinook cases. That smoke test validates evaluator correctness without requiring Gemini credentials. A live generation benchmark should be run manually or nightly once credentials, model availability, and a regression threshold are configured; BIRD is intentionally not a required push check yet.
+Normal CI runs unit/evaluator tests, Docker/pgvector infrastructure checks, and `evaluation.runner --gold-as-generated` for the seeded Chinook cases. That smoke test validates evaluator correctness without requiring Gemini credentials. BIRD is started by hand in its own workflow, because a run takes hours and uses Gemini.
 
 ## Step 7 SQL Guard
 

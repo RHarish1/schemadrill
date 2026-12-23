@@ -62,7 +62,7 @@ Foreign-key retrieval expansion × stateless retries.
   retries, token usage, stage timing, and mean/median/p95 latency
 
 The checked-in Chinook fixture is deterministic and intended for smoke tests. BIRD
-Mini-Dev is external and must be downloaded separately. See
+Mini-Dev is external and downloaded when it runs. See
 [evaluation/bird/README.md](evaluation/bird/README.md).
 
 ## Architecture
@@ -227,29 +227,13 @@ summary metadata are kept separately so run-to-run variance is visible.
 
 ### BIRD Mini-Dev
 
-BIRD is not bundled because its license and database dumps are external. After placing
-the standard split at `evaluation/bird/dev.json` and loading the corresponding schemas
-into the configured PostgreSQL instance:
+**Score: pending.** No full run has finished yet.
 
-```sh
-python -m evaluation.runner \
-  --bird-root evaluation/bird \
-  --split dev \
-  --gold-as-generated
-```
-
-For live generation and JSONL output:
-
-```sh
-python -m evaluation.runner \
-  --bird-root evaluation/bird \
-  --split dev \
-  --output benchmark-results/bird-dev.jsonl
-```
-
-The loader accepts the standard BIRD fields `question`, `evidence`, `SQL`, and `db_id`.
-The BIRD databases must be available to the configured connection; the loader does not
-silently convert or invent database fixtures.
+500 public questions about 11 databases, scored by BIRD's own rule. Start it on GitHub under
+**Actions → BIRD → Run workflow**. It runs slowly to stay within Gemini's limits, and continues by
+itself the next day if it couldn't finish. The data is downloaded at run time and isn't in this
+repository. How it works, how to run it locally and what it can't tell you:
+[evaluation/bird/README.md](evaluation/bird/README.md).
 
 ## Google Cloud Run
 
@@ -323,9 +307,8 @@ at zero for a low-traffic demo.
 ## Quality checks
 
 The CI workflow runs Ruff, Black, the Python tests, frontend build checks, Docker
-validation, pgvector smoke tests, and deterministic Chinook evaluation. BIRD remains an
-explicit manual or scheduled evaluation because its data and database setup are not
-checked into the repository.
+validation, pgvector smoke tests, and deterministic Chinook evaluation. BIRD has its
+own workflow, started by hand, because a run takes hours and uses Gemini.
 
 ```sh
 python -m pytest -q

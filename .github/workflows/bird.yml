@@ -1,0 +1,130 @@
+name: BIRD
+
+# Started by hand. The daily timer only continues a run that didn't finish: GitHub stops a job after
+# 6 hours, and Gemini has daily limits, which reset at midnight Pacific time.
+on:
+  workflow_dispatch:
+    inputs:
+      questions:
+        description: Questions to ask. Fewer than 500 picks a fair mix, the same one every time.
+        type: number
+        default: 500
+      per_minute:
+        description: Gemini requests per minute. The limit is shared with the key's whole project.
+        type: number
+        default: 6
+  schedule:
+    - cron: "30 8 * * *"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: bird
+
+jobs:
+  find:
+    name: Find out what to run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      go: ${{ steps.find.outputs.go }}
+      ref: ${{ steps.find.outputs.ref }}
+      run_id: ${{ steps.find.outputs.run_id }}
+      questions: ${{ steps.find.outputs.questions }}
+    steps:
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          QUESTIONS: ${{ inputs.questions }}
+        run: |
+          if [ "$EVENT" = workflow_dispatch ]; then
+            printf 'go=true\nref=%s\nquestions=%s\n' "$GITHUB_SHA" "$QUESTIONS" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          shopt -s inherit_errexit  # Stop if either lookup fails.
+          # Whichever is newest decides: a finished run leaves bird-results, an unfinished one
+          # bird-unfinished.
+          newest=$(for name in bird-results bird-unfinished; do
+            gh api "repos/$GH_REPO/actions/artifacts?name=$name&per_page=20" --jq '.artifacts[]
+              | select(.expired | not) | select(.workflow_run.head_branch == "main")
+              | [.created_at, .name, .workflow_run.id] | @tsv'
+          done | sort | tail -n 1)
+          read -r _ name run_id <<< "$newest" || true
+          if [ "${name:-}" != bird-unfinished ]; then
+            echo "No unfinished run"
+            exit 0
+          fi
+          gh run download "$run_id" --name bird-unfinished --dir saved
+          header=$(head -n 1 saved/results.jsonl)
+          ref=$(jq -r .commit <<< "$header")
+          questions=$(jq -r .questions <<< "$header")
+          started=$(date -d "$(jq -r .started <<< "$header")" +%s)
+          if [ $(( $(date +%s) - started )) -gt $(( 7 * 24 * 3600 )) ]; then
+            echo "Run $run_id is over a week old, so it's left alone"
+            exit 0
+          fi
+          [[ $ref =~ ^[0-9a-f]{40}$ && $questions =~ ^[0-9]+$ ]]
+          printf 'go=true\nref=%s\nrun_id=%s\nquestions=%s\n' "$ref" "$run_id" "$questions" \
+            >> "$GITHUB_OUTPUT"
+
+  bird:
+    name: Measure accuracy
+    needs: find
+    if: needs.find.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      DATABASE_URL: postgresql://schemadrill_readonly:schemadrill@localhost:5432/bird_benchmark
+      TQDM_DISABLE: "1"
+    steps:
+      # The commit the run started with, so that one score never mixes two versions.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.find.outputs.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: python -m pip install --retries 10 --timeout 120 --index-url https://download.pytorch.org/whl/cpu torch
+      - run: python -m pip install --retries 10 --timeout 120 -r requirements.txt
+      - name: Load the BIRD databases
+        run: evaluation/bird/load.sh
+      - name: Check that BIRD's own answers score 100%
+        run: python -m evaluation.bird.run --check
+      - name: Fetch the unfinished run
+        if: needs.find.outputs.run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: bird-unfinished
+          path: benchmark-results/bird
+          run-id: ${{ needs.find.outputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Ask Gemini
+        id: ask
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          QUESTIONS: ${{ needs.find.outputs.questions }}
+          PER_MINUTE: ${{ inputs.per_minute || 6 }}
+        run: |
+          code=0
+          python -m evaluation.bird.run --questions "$QUESTIONS" --per-minute "$PER_MINUTE" \
+            --max-minutes 315 --report report.md || code=$?
+          if [ -f report.md ]; then cat report.md >> "$GITHUB_STEP_SUMMARY"; fi
+          case $code in
+            0) echo "artifact=bird-results" >> "$GITHUB_OUTPUT" ;;
+            3) echo "artifact=bird-unfinished" >> "$GITHUB_OUTPUT" ;;
+            *) echo "artifact=bird-results" >> "$GITHUB_OUTPUT"; exit "$code" ;;
+          esac
+      - name: Save the answers
+        if: always() && steps.ask.outputs.artifact != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.ask.outputs.artifact }}
+          path: benchmark-results/bird/results.jsonl
+          if-no-files-found: ignore
+          retention-days: 90

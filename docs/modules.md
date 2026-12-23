@@ -154,7 +154,10 @@ scripts on first sign-in, and loads both dataset scripts for each new user.
 | `evaluation/runner.py` | Dataset-facing command: live, or `--gold-as-generated` without an LLM |
 | `evaluation/run_benchmark.py`, `benchmark.py` | Instrumented runs, repetitions, and five configurations including full schema |
 | `evaluation/datasets.py` | Dataset registry and the `/api/datasets` catalog |
-| `evaluation/bird/loader.py` | BIRD Mini-Dev loader |
+| `evaluation/bird/load.sh` | Downloads BIRD Mini-Dev and loads it into its own database, one schema per BIRD database |
+| `evaluation/bird/loader.py` | Reads BIRD's questions and picks a fair sample |
+| `evaluation/bird/run.py` | Asks at a steady pace, saves each answer, continues unfinished runs, and checks BIRD's own answers first |
+| `evaluation/bird/score.py` | BIRD's scoring rule, 95% ranges and the report |
 
 | Questions | Count |
 | --- | --- |
@@ -167,6 +170,7 @@ scripts on first sign-in, and loads both dataset scripts for each new user.
 | Workflow | Jobs |
 | --- | --- |
 | `.github/workflows/ci.yml` | **Frontend:** install, audit, build. **Quality:** Ruff, Black, pytest. **Docker/Postgres:** image build, pgvector check, foreign-key tests as a `SELECT`-only role, Chinook ingestion, gold-SQL evaluations, optional live evaluation, health check |
+| `.github/workflows/bird.yml` | BIRD accuracy, started by hand. A daily timer only continues an unfinished run |
 | `.github/workflows/codeql.yml` | CodeQL for Actions, JavaScript/TypeScript and Python, pinned to v4.39.1 |
 | `cloudbuild.yaml` | Build, pytest in the image, live Chinook evaluation that must score 100%, push, deploy to Cloud Run |
 
