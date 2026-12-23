@@ -207,6 +207,7 @@ CASES = [
     (404, "not_found", _query(FULL, {**USER_DB_QUESTION, "db": "other"})),
     (404, "not_found", _create(ConnectionNotFoundError())),
     (404, "not_found", ("GET", "/api/ingest-jobs/not-a-uuid", {"headers": SIGNED_IN})),
+    (404, "not_found", ("DELETE", "/api/connections/not-a-uuid", {"headers": SIGNED_IN})),
     (404, "dataset_not_found", _query(fakes=NO_DATASET)),
     (405, "method_not_allowed", ("PUT", "/health", {})),
     (409, "connection_limit", _create(ConnectionLimitError())),

@@ -415,6 +415,7 @@ def delete_connection(
     settings: Settings | None = None,
 ) -> bool:
     settings = settings or get_settings()
+    _require_uuid(connection_id, "Connection not found")
     with psycopg.connect(settings.control_plane_database_url) as admin_conn:
         with admin_conn.cursor() as cur:
             # Delete connection row. Embeddings cascade via foreign key constraint.
