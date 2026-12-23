@@ -101,7 +101,7 @@ sequenceDiagram
     A->>A: verify JWT, rate limit, validate the URL and host
     A->>S: create_and_ingest_connection (worker thread)
     S->>C: delete expired connections, mark stale runs failed
-    S->>C: check connection limit, INSERT status 'running', COMMIT
+    S->>C: lock this user, check connection limit, INSERT status 'running', COMMIT
     S->>U: connect (TLS, read-only transaction), verify role
     loop each selected schema, each readable table
         S->>U: read columns and foreign keys

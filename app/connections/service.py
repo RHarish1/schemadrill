@@ -129,6 +129,13 @@ def create_and_ingest_connection(
     # Check connection count limit
     with psycopg.connect(settings.control_plane_database_url) as admin_conn:
         with admin_conn.cursor() as cur:
+            # Without this lock, simultaneous requests can all count 2 and all insert a third.
+            # It is per user, and the commit below releases it before ingestion starts.
+            cur.execute(
+                "SELECT pg_advisory_xact_lock("
+                "hashtextextended('tenant_connections:' || %s::text, 0))",
+                (user_id,),
+            )
             cur.execute(
                 """
                 SELECT count(*)::int

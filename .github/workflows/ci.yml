@@ -66,11 +66,12 @@ jobs:
           docker compose logs db
           exit 1
       - run: docker compose run --rm app python -m evaluation.check_database
-      - name: Check foreign-key lookups as a SELECT-only role
+      - name: Run the tests that need real Postgres
         run: |
           docker compose run --rm \
             -e TEST_DATABASE_ADMIN_URL=postgresql://schemadrill_admin:schemadrill@db:5432/schemadrill \
-            app pytest -q tests/test_foreign_keys_postgres.py
+            app pytest -q tests/test_foreign_keys_postgres.py \
+              tests/test_connection_limit_postgres.py
       - name: Ingest Chinook schema embeddings
         run: docker compose run --rm app python -m ingest.schema_ingest chinook
       - name: Run Chinook evaluator smoke test
