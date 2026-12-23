@@ -46,6 +46,7 @@ the model.
 | Wrong | A different result, an SQL error, no usable SQL, or more than 30 seconds in the database |
 | Not scored | Gemini was busy, over its limit or unreachable. The question is asked again. There is no accuracy until every question has an answer |
 | Hints | BIRD's hint is put in front of the question, as in BIRD's own prompt |
+| Tries | 2 per question, the site's default. `as_on_the_site()` in `run.py` takes this, `top_k` and foreign-key expansion from `QueryRequest`, so the benchmark follows the site |
 | Without self-correction | The same run, counting only answers that worked on the first try. The first try is identical either way, so a second run would only add luck |
 | Smaller samples | Each database keeps its share, and the same questions are picked every time |
 

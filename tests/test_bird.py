@@ -5,7 +5,9 @@ import psycopg
 import pytest
 
 from app.config import Settings
-from app.models import QueryResult
+from app.models import QueryRequest, QueryResult
+from app.services.models import ModelPlan
+from app.services.query import _pipeline_settings
 from evaluation.bird import run as bird
 from evaluation.bird.loader import BirdQuestion, load_questions, pick
 from evaluation.bird.score import confidence_range, fingerprint, report, same_result
@@ -417,6 +419,22 @@ def test_continuing_keeps_the_first_start_time(tmp_path):
     bird.open_results(path, header(3) | {"started": "2026-01-01T00:00:00+00:00"})
     saved, _ = bird.open_results(path, header(3))
     assert saved["started"] == "2026-01-01T00:00:00+00:00"
+
+
+# The same settings as the site
+
+
+def test_bird_uses_the_same_settings_as_a_plain_request_to_the_site():
+    settings = Settings(
+        _env_file=None,
+        top_k=3,
+        max_retries=9,
+        enable_fk_expansion=True,
+        disable_self_correction=True,
+    )
+    request = QueryRequest(question="How many?", db="shop")
+    plan = ModelPlan(settings.model_name, None, request.max_retries, provider_max_attempts=1)
+    assert bird.as_on_the_site(settings) == _pipeline_settings(settings, request, plan)
 
 
 # Checking BIRD's own answers

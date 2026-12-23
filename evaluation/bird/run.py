@@ -25,7 +25,7 @@ from sqlglot import exp
 from app.config import Settings, get_settings
 from app.db import readonly_connection
 from app.llm_client import ModelRoutingState, generate
-from app.models import SqlResponse
+from app.models import QueryRequest, SqlResponse
 from app.pipeline import run_pipeline
 from app.reliability import (
     _iter_exception_chain,
@@ -153,6 +153,19 @@ class PacedGemini:
                 print(f"  Gemini is busy ({status or 'network'}), waiting {wait:.0f} s", flush=True)
                 self._next_at = max(self._next_at, retry_at)
         raise AssertionError("unreachable")
+
+
+def as_on_the_site(settings: Settings) -> Settings:
+    """The settings POST /query uses when a request doesn't choose its own."""
+    site = QueryRequest(question="?", db="any")
+    return settings.model_copy(
+        update={
+            "top_k": site.top_k,
+            "enable_fk_expansion": site.fk_expansion,
+            "max_retries": 1 + site.max_retries,  # Here it counts the first try too.
+            "disable_self_correction": False,
+        }
+    )
 
 
 def ask_gemini(messages: list[dict[str, str]]) -> SqlResponse:
@@ -374,7 +387,7 @@ def main() -> int:
 
     from app.embedding import embed_query
 
-    settings = get_settings()
+    settings = as_on_the_site(get_settings())
     gemini = PacedGemini(ask_gemini, args.per_minute, time.monotonic() + args.max_minutes * 60)
     chosen = pick(questions, args.questions)
     header, records = open_results(args.output, new_header(len(chosen), settings))
