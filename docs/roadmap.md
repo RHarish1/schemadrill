@@ -95,7 +95,7 @@ script for review, and SchemaDrill never executes it.
 ### Maintenance (found while checking the documentation, 2026-11-29)
 - [ ] Ingest demo schemas automatically, and remove rows for dropped tables.
 - [ ] Forward `/api` in the Vite development proxy.
-- [ ] Make the database-permission test independent of `.env`, and fix it for a reachable database.
+- [ ] Make the database-permission test independent of `.env`.
 - [ ] Rate limit `POST /api/connections/inspect`.
 - [ ] Remove the unused `RATE_LIMIT_REQUESTS` and `RATE_LIMIT_WINDOW_SECONDS` settings.
 

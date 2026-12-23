@@ -587,14 +587,12 @@ def test_delete_connection_tenant_isolation(monkeypatch):
 def test_schemadrill_readonly_denied_on_tenant_connections():
     settings = get_settings()
     try:
-        with psycopg.connect(settings.database_url, connect_timeout=1) as conn:
-            with pytest.raises(psycopg.ProgrammingError) as exc_info:
-                conn.execute("SELECT * FROM public.tenant_connections LIMIT 1")
-            assert "permission denied" in str(exc_info.value).lower()
-
-            with pytest.raises(psycopg.ProgrammingError) as exc_info2:
-                conn.execute("SELECT * FROM public.tenant_schema_embeddings LIMIT 1")
-            assert "permission denied" in str(exc_info2.value).lower()
+        for table in ("tenant_connections", "tenant_schema_embeddings"):
+            # A refused statement aborts its transaction, so each table needs its own connection.
+            with psycopg.connect(settings.database_url, connect_timeout=1) as conn:
+                with pytest.raises(psycopg.ProgrammingError) as exc_info:
+                    conn.execute(f"SELECT * FROM public.{table} LIMIT 1")
+                assert "permission denied" in str(exc_info.value).lower()
     except psycopg.OperationalError:
         # In CI/environments without live local postgres, verify the SQL definition revokes access
         from pathlib import Path
