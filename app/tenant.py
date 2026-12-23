@@ -33,10 +33,12 @@ def _is_readonly_role(database_url: str) -> bool:
 
 
 @lru_cache
-def _ensure_tenant_schema(database_url: str) -> None:
+def ensure_tenant_schema(database_url: str) -> None:
     if _is_readonly_role(database_url):
         return
     with psycopg.connect(database_url) as connection:
+        # PostgreSQL fails if two servers create the same table or change its permissions at once.
+        connection.execute("SELECT pg_advisory_xact_lock(hashtextextended('tenant_schema', 0))")
         connection.execute(_TENANT_SCHEMA)
         connection.execute(_TENANT_CONNECTIONS_SCHEMA)
         connection.commit()
@@ -60,7 +62,7 @@ def provision_user(
     clean_email = _normalize_optional_text(email)
     clean_display_name = _normalize_optional_text(display_name)
     database_url = _provisioning_database_url(settings)
-    _ensure_tenant_schema(database_url)
+    ensure_tenant_schema(database_url)
     with psycopg.connect(database_url) as connection:
         cursor = connection.execute(
             """

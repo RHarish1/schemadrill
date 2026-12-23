@@ -71,7 +71,8 @@ jobs:
           docker compose run --rm \
             -e TEST_DATABASE_ADMIN_URL=postgresql://schemadrill_admin:schemadrill@db:5432/schemadrill \
             app pytest -q tests/test_foreign_keys_postgres.py tests/test_ingest_postgres.py \
-              tests/test_connection_limit_postgres.py tests/test_signup_postgres.py
+              tests/test_ingest_jobs_postgres.py tests/test_connection_limit_postgres.py \
+              tests/test_signup_postgres.py
       - name: Ingest Chinook schema embeddings
         run: docker compose run --rm app python -m ingest.schema_ingest chinook
       - name: Run Chinook evaluator smoke test

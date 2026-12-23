@@ -169,6 +169,69 @@ The browser gives up after 70 seconds, but the server keeps going.
   when connections are listed, created or re-ingested.
 - Disconnecting deletes the connection and its embeddings immediately.
 
+## How the queue works
+
+**Not switched on yet.** The table, the queue code and the worker exist, but ingestion still runs
+inside the request, as described above.
+
+The queue is the `ingest_jobs` table in SchemaDrill's own database. There is no extra service. A job
+holds table definitions, never the connection string, so any server can run it. The definitions are
+cleared when the job ends.
+
+| Task | Done by |
+| --- | --- |
+| Add a job | `add_job()` in `app/connections/jobs.py` |
+| Claim, embed, save, retry | The worker thread in each server, `app/connections/worker.py` |
+| Take over from a dead server | Any other worker, once the lease ends |
+| Delete old jobs | PostgreSQL, by cascade when the connection is deleted |
+
+### Two workers never take the same job
+
+A worker claims a job with `SELECT ... FOR UPDATE SKIP LOCKED` inside an `UPDATE`:
+
+- `FOR UPDATE` locks the row it picks until the claim is committed.
+- `SKIP LOCKED` makes other workers pass over a locked row and take the next job. Without it they
+  would wait for the first worker.
+
+A unique index also allows only one unfinished job per connection. Adding a second one raises
+`ingest_in_progress`.
+
+### Leases
+
+A claim lasts 60 seconds and gets a new random token. The worker renews it about every 5 seconds
+while embedding. If its server dies, the lease runs out and another worker takes the job:
+
+| Time | Worker A | Worker B | Job |
+| --- | --- | --- | --- |
+| 0 s | Claims it, token `aaa` | | running, attempt 1 |
+| 20 s | Its server dies or freezes | | running, lease ends within 60 s |
+| 80 s | | Claims it, token `bbb` | running, attempt 2 |
+| 85 s | If it only froze: tries to save with `aaa` | | Refused, the token is now `bbb` |
+| 100 s | | Saves with `bbb` | succeeded |
+
+Worker A's embeddings are lost, but the definitions are in the job, so the user's database isn't
+read again. Embeddings are saved all at once, so a half-finished connection can't be queried and a
+re-ingest keeps the old rows until the new ones are complete.
+
+### Retries
+
+A failed attempt puts the same job back in the queue, 10 seconds later the first time and 60 seconds
+the second. After 3 attempts the job and its connection are marked `failed` in one transaction. A
+server that shuts down normally hands its job back at once, and that doesn't count as an attempt.
+
+### When the worker runs
+
+The worker doesn't poll, so an idle server leaves the database alone. It looks for jobs when it
+is woken, or when the next retry or lease expiry is due. Waking it also replaces a thread that died.
+If the database can't be reached, it tries again after a minute, then waits longer each time, up to
+an hour.
+
+### Lock order
+
+Transactions that write to both tables write `tenant_connections` first and `ingest_jobs` second.
+Deleting a connection locks them in that order too. In the opposite order, a delete and a save could
+each hold the lock the other needs.
+
 ## At query time
 
 1. `embed_query()` embeds the question. The vector is not written to either embeddings table.

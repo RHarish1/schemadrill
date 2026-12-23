@@ -16,6 +16,8 @@ Connect a DB    app.api.connections -> app.connections.service
                   -> app.connections.validate      (URL, SSRF, TLS, role checks)
                   -> app.connections.ingest -> app.schema, app.embedding
 
+Ingest jobs     app.connections.worker -> app.connections.jobs, app.embedding   (not switched on yet)
+
 Demo ingestion  ingest.schema_ingest -> app.schema, app.embedding
 
 Evaluation      evaluation.runner -> evaluation.live -> app.pipeline, evaluation.evaluator
@@ -102,6 +104,8 @@ views. Rejections shown to users don't name restricted tables.
 | `app/connections/validate.py` | Parses the URL, allows only configured hosts on port 5432, checks every resolved address, pins one, connects with `verify-full` TLS in a read-only transaction, and checks that the role is read-only |
 | `app/connections/service.py` | Connection lifecycle: create, list, get, re-ingest, delete, and the reaper |
 | `app/connections/ingest.py` | `ingest_user_schemas()`: reads DDL, embeds it, and writes `tenant_schema_embeddings` |
+| `app/connections/jobs.py` | The ingestion queue: add, claim, renew, finish, fail and release a job. Not used yet |
+| `app/connections/worker.py` | `IngestWorker`: one background thread per server that runs queued jobs. Not started yet |
 
 When this runs, its limits, its failure behaviour and known problems are in
 [ingestion.md](ingestion.md).
@@ -113,7 +117,7 @@ When this runs, its limits, its failure behaviour and known problems are in
 | `ingest/schema_ingest.py` | Command that embeds one demo schema into `schema_embeddings` |
 | `scripts/init.sql` | pgvector, the read-only role, `schema_embeddings` and its HNSW index |
 | `scripts/tenant.sql` | `users`, `user_datasets`, and revoking the serving role's access |
-| `scripts/tenant_connections.sql` | `tenant_connections`, `tenant_schema_embeddings`, and revoking access |
+| `scripts/tenant_connections.sql` | `tenant_connections`, `tenant_schema_embeddings`, `ingest_jobs`, and revoking access |
 | `scripts/load_demo_dbs.sql` | Chinook tables and data |
 | `scripts/load_benchmark_datasets.sql` | E-commerce, organization and complex synthetic tables and data |
 

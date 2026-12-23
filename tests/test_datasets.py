@@ -72,9 +72,9 @@ def test_provisioning_database_url_uses_ingest_for_readonly_role():
 
 def test_provision_user_skips_ddl_when_connected_as_readonly_role(monkeypatch):
     from app.config import Settings
-    from app.tenant import _ensure_tenant_schema, provision_user
+    from app.tenant import ensure_tenant_schema, provision_user
 
-    _ensure_tenant_schema.cache_clear()
+    ensure_tenant_schema.cache_clear()
     executed_sql: list[str] = []
     executemany_calls: list[tuple[str, list[tuple[str, str, str, str]]]] = []
 
@@ -118,9 +118,9 @@ def test_provision_user_skips_ddl_when_connected_as_readonly_role(monkeypatch):
 def test_provision_user_captures_identity_and_backfills_existing_user(monkeypatch):
     from app.config import Settings
     from app.models import AuthenticatedUser
-    from app.tenant import _ensure_tenant_schema, get_user, provision_user
+    from app.tenant import ensure_tenant_schema, get_user, provision_user
 
-    _ensure_tenant_schema.cache_clear()
+    ensure_tenant_schema.cache_clear()
     executed_calls: list[tuple[str, tuple | None]] = []
     is_new = True
     stored_row = ("user-456", "dana@example.com", "Dana Scully")

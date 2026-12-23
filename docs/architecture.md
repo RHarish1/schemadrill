@@ -138,6 +138,7 @@ erDiagram
     users ||--o{ user_datasets : owns
     users ||--o{ tenant_connections : owns
     tenant_connections ||--o{ tenant_schema_embeddings : has
+    tenant_connections ||--o{ ingest_jobs : "ingested by"
     users {
         text user_id PK "Neon Auth JWT sub"
         text email
@@ -178,6 +179,22 @@ erDiagram
         text user_id
         text ddl
         vector embedding "384 dims, exact scan"
+    }
+    ingest_jobs {
+        uuid id PK
+        uuid connection_id FK
+        text user_id
+        text status "queued, running, succeeded, failed"
+        jsonb definitions "cleared when the job ends"
+        int tables_total
+        int tables_done
+        int attempts
+        timestamptz run_after
+        uuid lease_token
+        timestamptz lease_expires_at
+        text error_code
+        timestamptz created_at
+        timestamptz finished_at
     }
 ```
 
