@@ -33,8 +33,7 @@ its own database must not expose them.
 | On the server | Request memory | Request memory |
 | Stored in the database | Nothing | Label, host, database, role, schemas, status |
 
-- Both are wrapped in `SecretStr`. `sanitize_log_detail()` redacts the active values and known
-  patterns from log details, with tests.
+- Both are wrapped in `SecretStr`, and [kept out of the logs](#keeping-credentials-out-of-the-logs).
 - **Trade-off:** users paste credentials again in each new tab, and after a reload for the LLM key.
   The connection string in `sessionStorage` is readable by any script on the page, so the read-only
   role is what limits the damage.
@@ -42,6 +41,17 @@ its own database must not expose them.
   `SecretStore` interface, in `llm_keys` and `connections` tables. This was the original plan. It
   makes the server a custodian of secrets and adds cost and key management, which a free project
   doesn't need. None of it was built.
+
+### Keeping credentials out of the logs
+
+| Layer | Where | Catches | Misses |
+| --- | --- | --- | --- |
+| Don't write it | `app/api/errors.py` logs only the code of a rejected connection string | Pieces of a password. With an unencoded `/` or `@`, one can end up as the "host" | Unexpected errors |
+| Filter the output | `app/redaction.py` wraps every log formatter | This request's own credentials, and anything shaped like one, in any log line or stack trace | Pieces, and passwords under 6 characters outside a connection string |
+
+- The filter covers handlers that exist at startup, including Uvicorn's.
+- **Trade-off:** the log doesn't say why a connection string was rejected. The user sees the reason.
+- `tests/test_log_redaction.py` tests the first layer with the filter switched off.
 
 ## 2. Tenant isolation (shipped for user databases)
 

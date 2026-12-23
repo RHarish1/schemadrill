@@ -351,6 +351,14 @@ the backend (leaving the issuer or audience empty skips that check), and `VITE_N
 provider in Neon Auth and add each deployed frontend origin to its trusted
 domains. `/health` remains public for Cloud Run health checks.
 
+### Why credentials travel in headers
+
+The API takes database connection strings in `X-DB-Url` and Gemini keys in `X-LLM-Api-Key`, over HTTPS.
+URLs are saved by browsers, proxies and Cloud Run's request logs, and a validation error repeats the
+request body back. Neither Uvicorn's nor Cloud Run's request logs include these headers. The app doesn't
+log rejected connection strings, and it filters credentials out of everything it does log
+([how](docs/solution-design.md#keeping-credentials-out-of-the-logs)).
+
 ### BYOK (Bring Your Own Key) & Tiers
 
 Signed-in users can run queries on the built-in **Free tier** (using the server's
@@ -380,7 +388,7 @@ selection, and optional model fallback.
 
 #### Security model
 
-- **Never stored on the server, never logged:** Your key is wrapped in `SecretStr` on
+- **Never stored on the server, filtered from logs:** Your key is wrapped in `SecretStr` on
   entry, used only to build a per-request client, with redaction in logs and traces;
   it transits server memory per request only.
 - **Browser memory-only secret isolation (CWE-312 mitigation):** The raw API key is held

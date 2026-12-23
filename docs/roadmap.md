@@ -95,6 +95,12 @@ script for review, and SchemaDrill never executes it.
 - [ ] Ingest demo schemas automatically, and remove rows for dropped tables.
 - [ ] Forward `/api` in the Vite development proxy.
 - [ ] Make the database-permission test independent of `.env`.
+- [x] Keep credentials out of every log line, stack traces included ([how](solution-design.md#keeping-credentials-out-of-the-logs)).
+- [ ] Scan the logs for credentials outside the app as well, for example with Google's Sensitive Data Protection. Worth its cost for a paid product.
+
+### Accuracy
+- [ ] Measure accuracy on BIRD Mini-Dev, as an honest starting score.
+- [ ] Then make the benchmark tougher, and improve the score on it.
 
 ### Phase 6: Extensions (discussed ideas, not commitments)
 - [ ] Query history and saved queries.

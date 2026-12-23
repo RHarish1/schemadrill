@@ -17,6 +17,7 @@ from app.connections.worker import IngestWorker
 from app.db import close_pool
 from app.embedding import get_embedding_model
 from app.providers import ModelListCache
+from app.redaction import install_log_redaction, remember_secrets
 from app.reliability import InMemoryRateLimiter, RedisRateLimiter, ReliabilityMetrics
 
 logger = logging.getLogger(__name__)
@@ -25,6 +26,7 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
+    install_log_redaction()
     app.state.query_slots = asyncio.Semaphore(settings.max_concurrent_queries)
     app.state.user_db_semaphores = {}
     app.state.metrics = ReliabilityMetrics()
@@ -71,23 +73,24 @@ def _derive_request_id(request: Request) -> str:
 async def request_context_middleware(request: Request, call_next):
     request_id = _derive_request_id(request)
     token = set_request_id(request_id)
-    try:
-        response = await call_next(request)
-    except Exception as error:
-        logger.exception(
-            "unhandled_request_error request_id=%s method=%s path=%s error_type=%s",
-            request_id,
-            request.method,
-            request.url.path,
-            type(error).__name__,
-        )
-        return JSONResponse(
-            status_code=500,
-            content={"detail": "Internal server error", "code": "internal_error"},
-            headers={"X-Request-Id": request_id},
-        )
-    finally:
-        reset_request_id(token)
+    with remember_secrets(request.headers):
+        try:
+            response = await call_next(request)
+        except Exception as error:
+            logger.exception(
+                "unhandled_request_error request_id=%s method=%s path=%s error_type=%s",
+                request_id,
+                request.method,
+                request.url.path,
+                type(error).__name__,
+            )
+            return JSONResponse(
+                status_code=500,
+                content={"detail": "Internal server error", "code": "internal_error"},
+                headers={"X-Request-Id": request_id},
+            )
+        finally:
+            reset_request_id(token)
     response.headers.setdefault("X-Request-Id", request_id)
     return response
 

@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 
 from app.api.deps import AppSettings, SignedInUser, decoded_db_url_header
 from app.api.errors import ApiError, connection_error
-from app.config import Settings, get_request_id, reset_active_db_url, set_active_db_url
+from app.config import Settings, get_request_id
 from app.connections import (
     ParsedConnectionInfo,
     TenantConnectionSummary,
@@ -56,14 +56,9 @@ def _connection_errors(request: Request, user_id: str) -> Iterator[None]:
 def _user_database(
     request: Request, user_id: str, settings: Settings
 ) -> Iterator[ParsedConnectionInfo]:
-    """Validate X-DB-Url, and mark it active so log redaction knows it while the block runs."""
     db_url = decoded_db_url_header(request)
-    token = set_active_db_url(db_url)
-    try:
-        with _connection_errors(request, user_id):
-            yield parse_and_validate_db_url(db_url, settings=settings)
-    finally:
-        reset_active_db_url(token)
+    with _connection_errors(request, user_id):
+        yield parse_and_validate_db_url(db_url, settings=settings)
 
 
 def _to_json(summary: TenantConnectionSummary) -> dict[str, object]:

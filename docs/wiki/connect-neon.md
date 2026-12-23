@@ -36,8 +36,8 @@ Querying your own database also requires your own Gemini API key (BYOK) by defau
   could read it. Use a dedicated read-only role so that a leaked string has limited power.
 - Signing out clears the stored connection strings. In a new tab or session, you may need to
   paste the string again (**Reconnect**).
-- Server logs can include the database hostname and table names. SchemaDrill is designed to redact connection
-  strings and passwords from logs.
+- Server logs can include the database hostname and table names. Connection
+  strings and passwords are filtered out of the logs, and a rejected string is not logged at all.
 
 ## Step 1: Create a read-only role
 

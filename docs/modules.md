@@ -33,7 +33,7 @@ Evaluation      evaluation.runner -> evaluation.live -> app.pipeline, evaluation
 | `app/main.py` | Creates the app: startup, request IDs, routers, frontend files | Startup preloads the embedding model, runs the reaper and starts the ingestion worker. Unhandled errors become a generic 500 |
 | `app/api/` | Endpoints: `health`, `account`, `llm`, `connections`, `query` | Reads the request and calls a service. No business rules |
 | `app/api/deps.py` | Settings, sign-in and credential headers for endpoints | Sign-in is checked before the request's fields, and adds new users to the database |
-| `app/api/errors.py` | `ApiError`, its response, and the mapping from connection and Gemini failures | Endpoints and services raise `ApiError`; one handler builds the response |
+| `app/api/errors.py` | `ApiError`, its response, and the mapping from connection and Gemini failures | Endpoints and services raise `ApiError`; one handler builds the response. Logs only the code of a rejected connection string |
 | `app/services/query.py` | Checks what a question targets, then runs the pipeline within the deadline | |
 | `app/services/quota.py` | Free-tier, own-key and per-minute limits | Free queries are refused if the limiter is down, whatever `REDIS_FAIL_OPEN` says |
 | `app/services/models.py` | Allowed models, chosen model, fallback and retry budget | |
@@ -42,7 +42,8 @@ Evaluation      evaluation.runner -> evaluation.live -> app.pipeline, evaluation
 | `app/models.py` | Pydantic contracts: requests, responses, `SqlResponse`, `RetryState`, `DDLBlock`, guard models | No I/O |
 | `app/auth.py` | Neon Auth JWT verification | EdDSA and RS256 only; issuer and audience checked when configured |
 | `app/tenant.py` | User provisioning and dataset access | Creates control-plane tables once per process, loads demo tables for new users. **Does not create embeddings** |
-| `app/reliability.py` | Rate limiters, provider error classification, backoff, log sanitizing | `sanitize_log_detail()` redacts keys and connection strings |
+| `app/reliability.py` | Rate limiters, provider error classification, backoff, log sanitizing | `sanitize_log_detail()` shortens a message to one redacted line |
+| `app/redaction.py` | Removes credentials from log output, stack traces included | `app/main.py` installs it at startup and tells it each request's credentials |
 | `app/trace.py` | Internal telemetry and the sanitized public trace | Public stage details use an allowlist |
 | `app/instrumentation.py` | Timing spans for benchmarks | Not used by the API |
 

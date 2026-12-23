@@ -2,7 +2,6 @@ import asyncio
 import logging
 import math
 import random
-import re
 import time
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterator
@@ -11,18 +10,11 @@ from email.utils import parsedate_to_datetime
 from threading import Lock
 from typing import Any, Literal, Protocol
 
-from app.config import get_active_db_url, get_active_llm_key, get_request_id
+from app.config import get_request_id
+from app.redaction import redact_secrets
 
 logger = logging.getLogger(__name__)
 
-_SECRET_PATTERNS = (
-    re.compile(r"(Bearer\s+)[^\s\"']+", re.IGNORECASE),
-    re.compile(r"\b(?:AIza|AQ\.)[A-Za-z0-9._-]{8,}"),
-    re.compile(r"(://[^:/\s]+:)[^@/\s]+(@)"),
-    re.compile(r"postgres(?:ql)?://[^\s\"']+", re.IGNORECASE),
-    re.compile(r"password=[^\s&\"']+", re.IGNORECASE),
-    re.compile(r"X-DB-Url:\s*[^\s\"']+", re.IGNORECASE),
-)
 _INVALID_KEY_PHRASES = (
     "api key not valid",
     "api_key_invalid",
@@ -156,23 +148,7 @@ def sanitize_log_detail(text: str | None) -> str | None:
     line = next((part.strip() for part in text.splitlines() if part.strip()), "")
     if not line:
         return None
-    active_key = get_active_llm_key()
-    if active_key is not None:
-        secret = active_key.get_secret_value()
-        if secret and secret in line:
-            line = line.replace(secret, "[REDACTED]")
-    active_db = get_active_db_url()
-    if active_db is not None:
-        db_secret = active_db.get_secret_value()
-        if db_secret and db_secret in line:
-            line = line.replace(db_secret, "[REDACTED]")
-    for pattern in _SECRET_PATTERNS:
-        if pattern.groups >= 2:
-            line = pattern.sub(r"\1[REDACTED]\2", line)
-        elif pattern.groups == 1:
-            line = pattern.sub(r"\1[REDACTED]", line)
-        else:
-            line = pattern.sub("[REDACTED]", line)
+    line = redact_secrets(line)
     if len(line) > _MAX_LOG_DETAIL_CHARS:
         return line[: _MAX_LOG_DETAIL_CHARS - 3] + "..."
     return line

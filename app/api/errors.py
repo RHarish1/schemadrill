@@ -81,12 +81,12 @@ def connection_error(error: Exception, *, user_id: str, metrics: ReliabilityMetr
     request_id = get_request_id()
     if isinstance(error, CredentialsError):
         metrics.increment("db_credentials_rejected")
+        # Not the message: it can quote a malformed URL, and with it a piece of the password.
         logger.warning(
-            "connection_credentials_rejected request_id=%s user_id=%s code=%s detail=%s",
+            "connection_credentials_rejected request_id=%s user_id=%s code=%s",
             request_id,
             user_id,
             error.code,
-            error.message[:120],
         )
         return ApiError(403, error.message, code=error.code)
     if isinstance(error, ConnectionMismatchError):

@@ -3,7 +3,7 @@ import os
 import socket
 import ssl
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -47,7 +47,7 @@ class ParsedConnectionInfo:
     port: int
     database: str
     user: str
-    password: str
+    password: str = field(repr=False)
     resolved_ip: str
     is_pooler: bool
 
@@ -112,10 +112,11 @@ def parse_and_validate_db_url(
 
     try:
         parsed = urlparse(raw_url)
-    except Exception as e:
+    except Exception:
+        # Not chained: urlparse errors can quote the URL.
         raise CredentialsError(
             "Malformed database connection URL", code="db_credentials_rejected"
-        ) from e
+        ) from None
 
     if parsed.scheme not in ("postgresql", "postgres"):
         raise CredentialsError(
@@ -148,8 +149,16 @@ def parse_and_validate_db_url(
                 code="db_credentials_rejected",
             )
 
-    # Port must be 5432 (or default)
-    port = parsed.port or 5432
+    # Port must be 5432 (or default). urlparse puts the bad text in its error message, and an
+    # unescaped "/" or "#" in a password makes that text part of the password.
+    try:
+        port = parsed.port or 5432
+    except ValueError:
+        raise CredentialsError(
+            "Invalid port in database URL. If the password contains special characters, "
+            "percent-encode them.",
+            code="db_credentials_rejected",
+        ) from None
     if port != 5432:
         raise CredentialsError(
             f"Invalid port {port}. SchemaDrill only permits connection on port 5432.",
