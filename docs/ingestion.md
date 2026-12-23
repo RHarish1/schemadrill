@@ -1,7 +1,7 @@
-# Schema Ingestion and Embeddings
+# Ingestion and the queue
 
 How table definitions become embeddings, when that happens, where they are stored, and how they
-are used at query time. Checked against the code at v0.8.0.
+are used at query time. For the reasons, see [decisions](decisions.md#the-job-queue).
 
 ## In short
 
@@ -285,7 +285,7 @@ response carries the hint `schema_maybe_stale`, and the UI offers **Re-ingest sc
 
 ## Known problems
 
-Confirmed by running the code against a local PostgreSQL, unless noted. Not fixed yet.
+Not fixed yet.
 
 | Problem | Effect |
 | --- | --- |

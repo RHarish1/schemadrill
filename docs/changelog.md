@@ -1,8 +1,8 @@
-# Shipped Features and Bugs Solved
+# Changelog
 
-Derived from `git log` (2026-09-26 to 2026-11-29). Hashes are abbreviated.
+What was added, and the bugs worth remembering, oldest first.
 
-## Timeline of shipped features
+## What was added
 
 | Date | Milestone | Key commits |
 | --- | --- | --- |
@@ -40,22 +40,13 @@ Derived from `git log` (2026-09-26 to 2026-11-29). Hashes are abbreviated.
 | 11-15 | **v0.7.2**: logo mark, README banner and favicons | `37b2974` |
 | 11-15 | **v0.7.3**: query relevance and clarity gate with guidance card | `3e5cd1a` |
 | 11-28 | **v0.8.0**: SQL guard and user-table access hardening, foreign keys for read-only roles, retry feedback, default `top_k` 6, e-commerce benchmark version 2, code and docs cleanup | `794bb25`, `6d2ef95`, `6db98db`, `244f653`, `03a9e48`, `743d361`, `b7dbf24` |
-| 11-29 | **v0.8.1**: documentation only. New ingestion, API and configuration references; rewritten module reference and solution design; corrected setup, expiry and test instructions; known problems recorded | this commit |
-
-## Feature inventory
-
-- **Query API** (`POST /query`), datasets API (`/api/datasets`), user profile API (`GET /api/me`), metrics, public `/health`.
-- **Retrieval**: pgvector HNSW over per-table DDL, exact per-connection search for user databases, optional FK expansion, full-schema baseline.
-- **Generation**: Gemini via Instructor, structured `SqlResponse`, stateless bounded self-correction.
-- **Safety**: Full-AST SQL guard (57 test cases, rejecting nested mutations/CTEs, `SELECT ... INTO`, `FOR UPDATE`, and `set_config`), `EXPLAIN` gate, read-only transaction and `SELECT`-only serving role, row cap.
-- **Reliability**: Redis or in-memory rate limits, concurrency admission, provider backoff and timeouts.
-- **Auth and tenancy**: Neon Auth (Google provider) JWT verification, user profile capture/backfill (`email`, `display_name`), per-user dataset registry, idempotent provisioning.
-- **Frontend**: React/Vite SPA, dataset dropdown, example questions, API status, signed-in user identity chip, cross-tab sign-out, 401 token refresh, session-expiry prompt with OAuth draft preservation.
-- **User databases**: connect, inspect, ingest, query, re-ingest and delete; SSRF, TLS and read-only role checks; change scripts that are never executed.
-- **BYOK**: Gemini keys per request, model choice, one fallback model, free and BYOK limits.
-- **Export**: client-side CSV and PDF.
-- **Evaluation**: result-set accuracy, execution success, AST similarity, retries, tokens, stage latency (mean/median/p95), ablation matrix, repeated runs, BIRD loader, Chinook cases.
-- **CI/CD**: GitHub Actions (lint, tests, frontend, Docker smoke) and Cloud Build (pytest and live Gemini 100% gate before deploy).
+| 11-29 | **v0.8.1**: documentation only. New ingestion, API and configuration references; rewritten module reference and solution design; corrected setup, expiry and test instructions; known problems recorded | `167a308` |
+| 12-23 | Cleanup, `eval/` merged into `evaluation/`, patched frontend packages | `2cff068`, `042c775` |
+| 12-23 | Endpoints split out of `main.py` into `app/api` and `app/services`. Every error has a code | `1af966a`, `b9cc833`, `948cd87` |
+| 12-23 | A limit on all requests per user | `f086e6f` |
+| 12-23 | **Job queue in Postgres**: connecting answers right away, and a worker prepares the tables | `e82515f`, `5043f68`, `a5fea8f` |
+| 12-23 | Connecting is safe to repeat, with an `Idempotency-Key` | `5e3cd30` |
+| 12-23 | **BIRD benchmark**: 500 public questions, run on GitHub | `7d0ceb9`, `84bcd97` |
 
 ## Bugs solved
 
@@ -94,3 +85,8 @@ Derived from `git log` (2026-09-26 to 2026-11-29). Hashes are abbreviated.
 | Evaluation | A gold query counted one payment once per order item | Total items and payments separately; clarify questions | `03a9e48` |
 | Connections | The dialog's role removal SQL failed at `DROP ROLE` | Revoke default privileges first | `a1ddc47` |
 | Docs | Wikis and the key dialog misdescribed how credentials are kept | Describe the actual storage | `8335368`, `fa79a09` |
+| Connections | Requests arriving together could pass the limit of 3. 20 at once saved 5 to 9 | Count again under a per-user lock | `58db6f9` |
+| Tenancy | Two people signing up at the same moment: one got a `500` | Take turns loading the demo data | `3c435b6` |
+| Frontend | The dialog replaced the real reason for a rejected login with a general message | Pass the message on | `7d09165` |
+| Security | A piece of a mistyped password could reach the logs | Log only a code, and clean every log line | `8ab5325` |
+| Connections | Deleting a connection with an invalid ID gave a `500` | Check the ID first, answer `404` | `9acf568` |

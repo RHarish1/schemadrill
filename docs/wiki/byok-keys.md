@@ -26,7 +26,7 @@ Requests made with your key count against **your** Google account.
 | Requests to SchemaDrill | Sent over HTTPS in the `X-LLM-Api-Key` header with each query and validation |
 | SchemaDrill's server | Held in memory while handling requests, and used to call Gemini. It is **not saved** to a database or file |
 | Model list cache | Kept in server memory for up to an hour, indexed by a keyed hash of your key, not the key itself |
-| Logs | SchemaDrill is designed to redact your key from logs and error messages |
+| Logs | Your key is [filtered out](../safety.md#keeping-credentials-out-of-the-logs) of logs and error messages |
 
 Because the server doesn't save your key, there is nothing to encrypt for storage and nothing
 to delete from an account.

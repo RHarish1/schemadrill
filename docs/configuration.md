@@ -1,6 +1,6 @@
 # Configuration Reference
 
-Every setting in `app/config.py` (`Settings`), checked at v0.8.0. Set each as an environment
+Every setting in `app/config.py` (`Settings`). Set each as an environment
 variable with the upper-case name, or in `.env`. Environment variables override `.env`. Lists are
 JSON, for example `ALLOWED_DB_HOST_SUFFIXES='[".neon.tech"]'`. Settings are read once per process.
 
@@ -78,8 +78,8 @@ origin).
 | `FULL_SCHEMA_RETRIEVAL` | `false` | Send every table instead of vector search |
 | `MAX_RESULT_ROWS` | 1000 | Row cap, and the guard's maximum `LIMIT` |
 
-These are **replaced by the request on `POST /query`**. They apply to direct pipeline calls, such
-as evaluation:
+These are **replaced by the request on `POST /query`**. They only apply to the small evaluation commands. BIRD uses the defaults
+of `POST /query` instead:
 
 | Variable | Default | Replaced by |
 | --- | --- | --- |
@@ -93,7 +93,7 @@ as evaluation:
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `ALLOWED_DB_HOST_SUFFIXES` | `[".neon.tech"]` | Hosts users may connect to |
-| `USER_DB_CONNECT_TIMEOUT_SECONDS` | 10 | Per connection attempt |
+| `USER_DB_CONNECT_TIMEOUT_SECONDS` | 10 | Per attempt. There are two, a second apart, because a sleeping Neon database needs time to wake |
 | `USER_DB_STATEMENT_TIMEOUT_MS` | 15000 | Statement and idle-in-transaction timeouts |
 | `CONNECTION_TTL_HOURS` | 24 | Connection lifetime |
 | `MAX_CONNECTIONS_PER_USER` | 3 | Failed and expired connections don't count |
@@ -128,9 +128,7 @@ DATABASE_URL=postgresql://schemadrill_readonly:schemadrill@localhost:1/none \
   .venv/bin/python -m pytest -q
 ```
 
-With no reachable database, that test checks the SQL file instead. With a reachable one it
-currently fails: an owner role is allowed to read the table, and even as `schemadrill_readonly`
-the second statement runs in an already-failed transaction.
+With no reachable database, that test checks the SQL file instead. With a reachable one, it passes only if `DATABASE_URL` logs in
+as `schemadrill_readonly` and the tables from `scripts/tenant_connections.sql` exist.
 
-The foreign-key tests need `TEST_DATABASE_ADMIN_URL` set to a disposable database, and are skipped
-otherwise.
+The tests in the `*_postgres.py` files need `TEST_DATABASE_ADMIN_URL` set to a disposable database, and are skipped otherwise.

@@ -1,6 +1,6 @@
 # API Reference
 
-The HTTP API, defined in `app/api/` and checked at v0.8.0. Interactive documentation is at `/docs`
+The HTTP API, defined in `app/api/`. Interactive documentation is at `/docs`
 and `/redoc`. The generated OpenAPI schema does not describe the custom headers below.
 
 ## Endpoints

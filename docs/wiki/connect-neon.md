@@ -36,8 +36,9 @@ Querying your own database also requires your own Gemini API key (BYOK) by defau
   could read it. Use a dedicated read-only role so that a leaked string has limited power.
 - Signing out clears the stored connection strings. In a new tab or session, you may need to
   paste the string again (**Reconnect**).
-- Server logs can include the database hostname and table names. Connection
-  strings and passwords are filtered out of the logs, and a rejected string is not logged at all.
+- Server logs can include the database hostname and table names, and a piece of the generated SQL if it
+  can't be parsed. Connection strings and passwords are filtered out of the logs, and a rejected string
+  is not logged at all.
 
 ## Step 1: Create a read-only role
 
@@ -78,10 +79,10 @@ SchemaDrill always connects with `sslmode=verify-full`, even if the string says 
 ## Step 3: Connect it in SchemaDrill
 
 1. Open **Neon Database Connections**, paste the string and click **Inspect schemas**.
-2. Select the schemas to include and click **Connect & Ingest**. This reads your table definitions
-   and creates one embedding per table while you wait, for up to a minute. Views are not included,
-   so the table count can be lower than the one shown when inspecting.
-3. Your database appears in the dataset picker.
+2. Select the schemas to include and click **Connect & Ingest**. SchemaDrill reads your table definitions,
+   then prepares them in the background while the page shows the progress. Views are not included, so
+   the table count can be lower than the one shown when inspecting.
+3. When it's done, you can pick your database and ask questions.
 
 SchemaDrill checks the role when you inspect, connect or re-ingest. It looks for superuser,
 `CREATEDB` and `CREATEROLE`, membership in certain write roles, table ownership, and `INSERT`,
@@ -122,16 +123,15 @@ join tables. If you connected before foreign keys were supported, **Re-ingest** 
 - A connection stops working if you reset the role password, delete the role, project, branch
   or database, or Neon suspends the project. Paste a current string to reconnect.
 - If you change your tables, **Re-ingest** the connection. Changes aren't detected automatically.
-- Connecting and re-ingesting continue in the background, and the page shows the progress. You can
-  ask questions when it finishes. If it fails three times, the page asks you to re-ingest.
+- If preparing the tables fails three times, the page asks you to re-ingest.
 - Neon free-tier databases sleep when idle. The first query may take a few seconds while the
   database wakes up, and it uses your compute hours.
 
 ## If you don't have a Neon account
 
 Sign up at [neon.com](https://neon.com), create a project, then return to SchemaDrill and follow
-Step 1. SchemaDrill can't redirect you back automatically, because that needs Neon OAuth. See
-[why-no-neon-oauth.md](../why-no-neon-oauth.md).
+Step 1. There's no automatic way back, because that needs a
+["Connect Neon" button](../decisions.md#why-no-connect-neon-button).
 
 ## Rotate or revoke access
 
