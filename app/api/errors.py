@@ -2,8 +2,11 @@
 
 import logging
 
-from fastapi import HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import get_request_id
 from app.connections import (
@@ -23,14 +26,14 @@ INVALID_KEY_DETAIL = "Your Gemini key was rejected. Update it in Settings."
 
 
 class ApiError(HTTPException):
-    """An error response: `detail`, plus `code` and `execution_trace` when they are set."""
+    """An error response: `detail` for people, `code` for programs, and sometimes a trace."""
 
     def __init__(
         self,
         status_code: int,
         detail: str,
         *,
-        code: str | None = None,
+        code: str,
         headers: dict[str, str] | None = None,
         execution_trace: ExecutionTraceResponse | None = None,
     ) -> None:
@@ -40,12 +43,31 @@ class ApiError(HTTPException):
 
 
 async def api_error_handler(_request: Request, error: ApiError) -> JSONResponse:
-    content: dict[str, object] = {"detail": error.detail}
-    if error.code is not None:
-        content["code"] = error.code
+    content: dict[str, object] = {"detail": error.detail, "code": error.code}
     if error.execution_trace is not None:
         content["execution_trace"] = error.execution_trace.model_dump()
     return JSONResponse(status_code=error.status_code, content=content, headers=error.headers)
+
+
+async def validation_error_handler(
+    _request: Request, error: RequestValidationError
+) -> JSONResponse:
+    """FastAPI's usual 422 body, a list under `detail`, plus a code."""
+    content = {"detail": jsonable_encoder(error.errors()), "code": "validation_error"}
+    return JSONResponse(status_code=422, content=content)
+
+
+async def framework_error_handler(_request: Request, error: StarletteHTTPException) -> JSONResponse:
+    """Errors raised by the framework itself, such as an unknown URL or a wrong method."""
+    codes = {400: "bad_request", 404: "not_found", 405: "method_not_allowed"}
+    content = {"detail": error.detail, "code": codes.get(error.status_code, "http_error")}
+    return JSONResponse(status_code=error.status_code, content=content, headers=error.headers)
+
+
+def install_error_handlers(app: FastAPI) -> None:
+    app.add_exception_handler(ApiError, api_error_handler)
+    app.add_exception_handler(RequestValidationError, validation_error_handler)
+    app.add_exception_handler(StarletteHTTPException, framework_error_handler)
 
 
 def connection_error(error: Exception, *, user_id: str, metrics: ReliabilityMetrics) -> ApiError:
@@ -108,7 +130,7 @@ def connection_error(error: Exception, *, user_id: str, metrics: ReliabilityMetr
         user_id,
         type(error).__name__,
     )
-    return ApiError(500, "Connection operation failed")
+    return ApiError(500, "Connection operation failed", code="internal_error")
 
 
 def provider_error(
@@ -181,6 +203,7 @@ def provider_error(
             429,
             "The free tier AI model is temporarily busy. Please try again in a moment "
             "or add your own Gemini API key in Settings.",
+            code="llm_rate_limited",
             headers=headers,
             execution_trace=execution_trace,
         )
@@ -202,6 +225,7 @@ def provider_error(
         return ApiError(
             503,
             "The AI model is temporarily busy or unavailable. Please try again in a moment.",
+            code="llm_unavailable",
             headers=headers,
             execution_trace=execution_trace,
         )
@@ -221,6 +245,7 @@ def provider_error(
     return ApiError(
         500,
         "Query failed",
+        code="internal_error",
         headers=headers if execution_trace is not None else None,
         execution_trace=execution_trace,
     )

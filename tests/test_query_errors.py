@@ -97,7 +97,8 @@ def test_query_exposes_model_rate_limit_safely_and_logs_details(monkeypatch, cap
         "detail": (
             "The free tier AI model is temporarily busy. Please try again in a moment "
             "or add your own Gemini API key in Settings."
-        )
+        ),
+        "code": "llm_rate_limited",
     }
     assert "query_provider_rate_limited" in caplog.text
     assert "request_id=req-429-test" in caplog.text
@@ -129,7 +130,8 @@ def test_query_exposes_model_unavailable_safely_and_logs_details(monkeypatch, ca
     assert response.status_code == 503
     assert response.headers.get("X-Request-Id")
     assert response.json() == {
-        "detail": "The AI model is temporarily busy or unavailable. Please try again in a moment."
+        "detail": "The AI model is temporarily busy or unavailable. Please try again in a moment.",
+        "code": "llm_unavailable",
     }
     assert "query_provider_unavailable" in caplog.text
     assert "root_error_type=ServerError" in caplog.text
@@ -153,7 +155,7 @@ def test_query_hides_internal_config_mistakes_and_logs_exception(monkeypatch, ca
             )
 
     assert response.status_code == 500
-    assert response.json() == {"detail": "Query failed"}
+    assert response.json() == {"detail": "Query failed", "code": "internal_error"}
     assert "GEMINI_API_KEY" not in response.text
     assert "query_failed" in caplog.text
     assert "GEMINI_API_KEY is not configured" in caplog.text
@@ -204,7 +206,7 @@ def test_unhandled_endpoint_error_hides_internals_and_logs_traceback(monkeypatch
 
     assert response.status_code == 500
     assert response.headers.get("X-Request-Id")
-    assert response.json() == {"detail": "Internal server error"}
+    assert response.json() == {"detail": "Internal server error", "code": "internal_error"}
     assert "secret db host" not in response.text
     assert "unhandled_request_error" in caplog.text
     assert "secret db host password leaked" in caplog.text

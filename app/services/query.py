@@ -54,7 +54,7 @@ async def resolve_target(
 ) -> QueryTarget:
     if payload.connection_id is None:
         if not await asyncio.to_thread(user_has_dataset, user_id, payload.db, settings):
-            raise ApiError(404, "Dataset not found")
+            raise ApiError(404, "Dataset not found", code="dataset_not_found")
         return QueryTarget()
 
     if tier == "free" and not settings.allow_free_tier_on_user_db:
@@ -219,6 +219,7 @@ def _timeout_error(
     return ApiError(
         504,
         "Query timed out",
+        code="query_timeout",
         headers={"X-RateLimit-Remaining": str(quota_left)},
         execution_trace=build_public_execution_trace(trace) if trace.has_stages() else None,
     )

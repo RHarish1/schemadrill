@@ -37,6 +37,7 @@ async def _limit_changes(request: Request, user_id: str, settings: Settings) -> 
         raise ApiError(
             429,
             "Too many connection mutation requests. Please wait a minute and try again.",
+            code="rate_limited",
             headers={"Retry-After": str(limit.retry_after)},
         )
 

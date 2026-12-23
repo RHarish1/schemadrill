@@ -36,7 +36,7 @@ def find_provider(name: str):
     try:
         return get_llm_provider(name)
     except (UnknownProviderError, ProviderUnavailableError) as error:
-        raise ApiError(400, str(error)) from error
+        raise ApiError(400, str(error), code="invalid_llm_provider") from error
 
 
 def _static_fallback_models(settings: Settings) -> list[ModelInfo]:
@@ -62,7 +62,9 @@ async def allowed_models(
         if is_retryable_provider_error(error):
             return _static_fallback_models(settings)
         raise ApiError(
-            503, "Could not validate API key with provider. Please try again."
+            503,
+            "Could not validate API key with provider. Please try again.",
+            code="llm_unavailable",
         ) from error
     state.model_cache.set(provider.name, api_key, pepper, models)
     return models
@@ -87,7 +89,9 @@ async def plan_models(
     chosen = payload.model is not None or payload.fallback_model is not None
     if llm.api_key is None:
         if chosen:
-            raise ApiError(400, "Model selection requires your own API key.")
+            raise ApiError(
+                400, "Model selection requires your own API key.", code="model_choice_requires_key"
+            )
         return ModelPlan(
             model=settings.free_tier_model or settings.model_name,
             fallback=None,
@@ -104,9 +108,15 @@ async def plan_models(
             raise
         allowed = {model.id for model in models}
         if payload.model is not None and payload.model not in allowed:
-            raise ApiError(400, "Selected model is not available for your API key.")
+            raise ApiError(
+                400, "Selected model is not available for your API key.", code="model_not_available"
+            )
         if payload.fallback_model is not None and payload.fallback_model not in allowed:
-            raise ApiError(400, "Selected fallback model is not available for your API key.")
+            raise ApiError(
+                400,
+                "Selected fallback model is not available for your API key.",
+                code="model_not_available",
+            )
     model = payload.model or settings.model_name
     fallback = payload.fallback_model
     return ModelPlan(

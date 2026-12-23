@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from redis import asyncio as redis_asyncio
 
 from app.api import account, connections, health, llm, query
-from app.api.errors import ApiError, api_error_handler
+from app.api.errors import install_error_handlers
 from app.config import get_settings, reset_request_id, set_request_id
 from app.connections import reap_expired_and_stale_connections
 from app.db import close_pool
@@ -46,7 +46,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="SchemaDrill", version="0.8.1", lifespan=lifespan)
-app.add_exception_handler(ApiError, api_error_handler)
+install_error_handlers(app)
 for module in (health, account, llm, connections, query):
     app.include_router(module.router)
 
@@ -79,7 +79,7 @@ async def request_context_middleware(request: Request, call_next):
         )
         return JSONResponse(
             status_code=500,
-            content={"detail": "Internal server error"},
+            content={"detail": "Internal server error", "code": "internal_error"},
             headers={"X-Request-Id": request_id},
         )
     finally:

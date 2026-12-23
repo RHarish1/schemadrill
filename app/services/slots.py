@@ -47,12 +47,14 @@ async def query_slots(
             if not await _acquire(user_slot, settings):
                 state.metrics.increment("concurrency_rejections")
                 logger.info("user_db_concurrency_rejected request_id=%s", get_request_id())
-                raise ApiError(503, "Too many concurrent queries for your database")
+                raise ApiError(
+                    503, "Too many concurrent queries for your database", code="user_db_busy"
+                )
             slots.add(user_slot)
         if not await _acquire(state.query_slots, settings):
             state.metrics.increment("concurrency_rejections")
             logger.info("query_concurrency_rejected request_id=%s", get_request_id())
-            raise ApiError(503, "Query capacity is busy")
+            raise ApiError(503, "Query capacity is busy", code="capacity_busy")
         slots.add(state.query_slots)
         yield slots
     finally:

@@ -91,31 +91,49 @@ Deleting returns `{"ok": true}`. Another user's connection returns `404`, like a
 
 ## Errors
 
-Errors have a `detail` and, where listed, a `code`. Some `/query` errors include
-`execution_trace`. `422` is FastAPI's standard body-validation error.
+Every error has a `detail` for people and a `code` for programs:
+
+```json
+{"detail": "Connection not found", "code": "not_found"}
+```
+
+`detail` is text, except on `422`, where it is FastAPI's list of invalid fields. Some `/query` errors
+also include `execution_trace`.
 
 | HTTP | `code` | When |
 | --- | --- | --- |
-| 400 | | Missing key on validate, unknown provider, model choice without a key, or unavailable model |
-| 401 | | Missing, invalid or expired token |
+| 400 | `llm_key_required` | `X-LLM-Api-Key` is missing on key validation |
+| 400 | `invalid_llm_provider` | Unknown provider |
+| 400 | `model_choice_requires_key` | Choosing a model without your own key |
+| 400 | `model_not_available` | The key can't use the chosen model |
+| 401 | `auth_required` | No token |
+| 401 | `token_expired` | The token has expired |
+| 401 | `invalid_token` | The token isn't valid |
 | 403 | `byok_required` | Querying a user database on the free tier |
 | 403 | `db_credentials_required` | `X-DB-Url` is missing |
 | 403 | `db_credentials_rejected` | Bad or disallowed connection string, failed login, or a role that isn't read-only |
 | 403 | `connection_mismatch` | The string doesn't match the stored host, database or role |
 | 403 | `invalid_llm_key` | Gemini rejected the key |
-| 404 | `not_found` | Connection not found, or its schema wasn't ingested |
-| 404 | | Demo dataset not available to this user |
+| 404 | `not_found` | Connection not found, its schema wasn't ingested, or an unknown URL |
+| 404 | `dataset_not_found` | Demo dataset not available to this user |
+| 405 | `method_not_allowed` | Wrong HTTP method for the URL |
 | 409 | `connection_limit` | Too many connections |
 | 409 | `connection_not_ready` | Ingestion is running or failed |
 | 409 | `schema_stale` | The connection expired. Add it again: re-ingesting returns 404 ([why](ingestion.md#known-problems)) |
+| 422 | `validation_error` | Missing or invalid fields, or a body that isn't JSON |
 | 429 | `free_tier_exhausted` | A free-tier limit was reached |
 | 429 | `llm_quota_exceeded` | Gemini limited the caller's key |
-| 429 | | BYOK, validation or connection-change limit, or the free-tier model is busy |
-| 500 | | Unexpected failure, or too many tables to ingest |
+| 429 | `llm_rate_limited` | Gemini limited SchemaDrill's own key |
+| 429 | `rate_limited` | BYOK, validation or connection-change limit |
+| 500 | `internal_error` | Unexpected failure, or too many tables to ingest |
+| 503 | `auth_not_configured` | Sign-in isn't set up on the server |
+| 503 | `rate_limiter_unavailable` | The rate limiter is down |
+| 503 | `capacity_busy` | Too many queries on this server |
+| 503 | `user_db_busy` | Too many of your queries on your database |
+| 503 | `llm_unavailable` | Gemini is unavailable, or the provider is listed but not supported yet |
 | 503 | `user_db_unreachable` | The user's database can't be reached |
-| 503 | | Auth not configured, rate limiter down, capacity full, or Gemini unavailable |
 | 504 | `user_db_timeout` | The user's database, or ingestion, took too long |
-| 504 | | The query deadline passed |
+| 504 | `query_timeout` | The query deadline passed |
 
 ## Rate and concurrency limits
 

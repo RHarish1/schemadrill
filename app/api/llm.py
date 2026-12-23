@@ -24,7 +24,7 @@ async def validate_llm_key(
     key_token = set_active_llm_key(llm.api_key)
     try:
         if llm.api_key is None:
-            raise ApiError(400, "Missing X-LLM-Api-Key header.")
+            raise ApiError(400, "Missing X-LLM-Api-Key header.", code="llm_key_required")
         provider = find_provider(llm.provider_name)
         limit = await check_per_minute(
             state, settings, f"validate:{user.user_id}", settings.key_validate_limit
@@ -34,6 +34,7 @@ async def validate_llm_key(
             raise ApiError(
                 429,
                 "Too many key validation attempts. Please wait a minute and try again.",
+                code="rate_limited",
                 headers={"Retry-After": str(limit.retry_after)},
             )
         models = await allowed_models(state, settings, provider, llm.api_key)

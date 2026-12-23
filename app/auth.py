@@ -4,8 +4,9 @@ from functools import lru_cache
 from urllib.parse import urlparse
 
 import jwt
-from fastapi import HTTPException, Request
+from fastapi import Request
 
+from app.api.errors import ApiError
 from app.config import get_request_id, get_settings
 from app.models import AuthenticatedUser
 
@@ -43,17 +44,13 @@ def _jwks_client() -> jwt.PyJWKClient:
 def current_user(request: Request) -> AuthenticatedUser:
     authorization = request.headers.get("Authorization", "")
     if not authorization.startswith("Bearer "):
-        raise HTTPException(
-            status_code=401,
-            detail="Authentication required",
-            headers=_WWW_AUTHENTICATE_BEARER,
+        raise ApiError(
+            401, "Authentication required", code="auth_required", headers=_WWW_AUTHENTICATE_BEARER
         )
     token = authorization[7:].strip()
     if not token:
-        raise HTTPException(
-            status_code=401,
-            detail="Authentication required",
-            headers=_WWW_AUTHENTICATE_BEARER,
+        raise ApiError(
+            401, "Authentication required", code="auth_required", headers=_WWW_AUTHENTICATE_BEARER
         )
     try:
         signing_key = _jwks_client().get_signing_key_from_jwt(token)
@@ -71,12 +68,15 @@ def current_user(request: Request) -> AuthenticatedUser:
             },
         )
     except RuntimeError as error:
-        raise HTTPException(status_code=503, detail="Authentication is not configured") from error
+        raise ApiError(
+            503, "Authentication is not configured", code="auth_not_configured"
+        ) from error
     except jwt.ExpiredSignatureError as error:
         logger.info("authentication_token_expired request_id=%s", get_request_id())
-        raise HTTPException(
-            status_code=401,
-            detail="Authentication token expired",
+        raise ApiError(
+            401,
+            "Authentication token expired",
+            code="token_expired",
             headers=_WWW_AUTHENTICATE_BEARER,
         ) from error
     except (jwt.PyJWTError, json.JSONDecodeError, OSError) as error:
@@ -85,16 +85,18 @@ def current_user(request: Request) -> AuthenticatedUser:
             get_request_id(),
             type(error).__name__,
         )
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid authentication token",
+        raise ApiError(
+            401,
+            "Invalid authentication token",
+            code="invalid_token",
             headers=_WWW_AUTHENTICATE_BEARER,
         ) from error
     user_id = claims.get("sub")
     if not isinstance(user_id, str) or not user_id.strip():
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid authentication token",
+        raise ApiError(
+            401,
+            "Invalid authentication token",
+            code="invalid_token",
             headers=_WWW_AUTHENTICATE_BEARER,
         )
     nested_user = claims.get("user")

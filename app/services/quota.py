@@ -25,7 +25,9 @@ async def check_per_minute(
             type(error).__name__,
         )
         if not settings.redis_fail_open:
-            raise ApiError(503, "Rate limiter unavailable") from error
+            raise ApiError(
+                503, "Rate limiter unavailable", code="rate_limiter_unavailable"
+            ) from error
         return None
 
 
@@ -50,7 +52,9 @@ async def _enforce_free_quota(state: State, settings: Settings, user_id: str) ->
         except Exception as error:
             # REDIS_FAIL_OPEN is ignored here: free queries spend our own Gemini key.
             _log_limiter_down("free", error)
-            raise ApiError(503, "Rate limiter unavailable") from error
+            raise ApiError(
+                503, "Rate limiter unavailable", code="rate_limiter_unavailable"
+            ) from error
         if not result.allowed:
             state.metrics.increment("free_tier_rejections")
             state.metrics.increment("rate_limit_rejections")
@@ -73,12 +77,16 @@ async def _enforce_byok_quota(state: State, settings: Settings, user_id: str) ->
     except Exception as error:
         _log_limiter_down("byok", error)
         if not settings.redis_fail_open:
-            raise ApiError(503, "Rate limiter unavailable") from error
+            raise ApiError(
+                503, "Rate limiter unavailable", code="rate_limiter_unavailable"
+            ) from error
         return limit
     if not result.allowed:
         state.metrics.increment("rate_limit_rejections")
         logger.info("byok_rate_limit_rejected request_id=%s", get_request_id())
-        raise ApiError(429, "Rate limit exceeded", headers=_blocked_headers(result))
+        raise ApiError(
+            429, "Rate limit exceeded", code="rate_limited", headers=_blocked_headers(result)
+        )
     return result.remaining
 
 

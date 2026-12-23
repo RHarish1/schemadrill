@@ -244,5 +244,5 @@ def test_signed_out_request_is_rejected_before_its_fields_are_checked(monkeypatc
         malformed = client.post(path, content="{oops", headers={"Content-Type": "application/json"})
 
     assert response.status_code == 401
-    assert response.json() == {"detail": "Authentication required"}
+    assert response.json() == {"detail": "Authentication required", "code": "auth_required"}
     assert malformed.status_code == 422
