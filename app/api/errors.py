@@ -16,6 +16,7 @@ from app.connections import (
     CredentialsError,
     DatabaseTimeoutError,
     DatabaseUnreachableError,
+    IdempotencyKeyReusedError,
     IngestInProgressError,
     TooManyTablesError,
 )
@@ -125,7 +126,7 @@ def connection_error(error: Exception, *, user_id: str, metrics: ReliabilityMetr
         return ApiError(409, error.message, code=error.code)
     if isinstance(error, IngestInProgressError):
         return ApiError(409, error.message, code=error.code)
-    if isinstance(error, TooManyTablesError):
+    if isinstance(error, (TooManyTablesError, IdempotencyKeyReusedError)):
         return ApiError(422, error.message, code=error.code)
     if isinstance(error, ConnectionNotFoundError):
         return ApiError(404, error.message, code=error.code)

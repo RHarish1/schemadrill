@@ -130,6 +130,21 @@ sequenceDiagram
 Its table counts include views and materialized views, which ingestion skips, so the ingested
 count can be lower.
 
+### Connecting twice by accident
+
+The page sends a random `Idempotency-Key` with each connect attempt, and the same one when the user clicks
+**Connect** again after an error. The key is saved with the connection, so the second request returns the
+first one's connection. `start_connection()` looks for the key twice:
+
+1. Before reading the user's database, so a repeated request doesn't wake it.
+2. Under the per-user lock, just before saving, for two requests that arrive together.
+
+Both come before the limit check. Otherwise, repeating the request that took the last place would be
+refused. See the [API reference](api-reference.md#repeating-a-connect-request) for the answers.
+
+The page forgets the key when the user changes the label or schemas, closes the dialog or reloads. An
+attempt after that can still add the database a second time.
+
 ### Re-ingest
 
 `start_reingest()` requires the host, database and role in the new string to match the stored

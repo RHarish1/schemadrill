@@ -31,6 +31,7 @@ browser clients are expected to be same-origin.
 | `X-LLM-Api-Key` | Request | The caller's Gemini key. Its presence selects the BYOK tier |
 | `X-LLM-Provider` | Request | Optional, default `gemini`. Other providers are not available yet |
 | `X-DB-Url` | Request | Percent-encoded PostgreSQL connection string, for connection calls and user-database queries |
+| `Idempotency-Key` | Request | Optional, on `POST /api/connections`. Makes repeating the request safe ([how](#repeating-a-connect-request)) |
 | `X-Request-Id` | Both | Optional correlation ID, echoed back. Otherwise taken from Cloud Run's trace header or generated |
 | `X-RateLimit-Remaining` | Response | Requests left in the tightest bucket, on `/query` |
 | `Retry-After` | Response | Seconds to wait, on rate-limit responses |
@@ -103,6 +104,25 @@ which is null unless a job is unfinished. Passwords are never returned. `needs_c
 
 Deleting returns `{"ok": true}`. Another user's connection or job returns `404`, like a missing one.
 
+### Repeating a connect request
+
+If the answer to `POST /api/connections` gets lost, sending it again would add the database twice. To
+prevent that, send an `Idempotency-Key` of 1 to 255 characters: a random one for each new connection, and
+the same one when you repeat the request.
+
+| Request | Answer |
+| --- | --- |
+| New key | `202`, a new connection |
+| Same key and details, still ingesting | `202`, the same connection and job |
+| Same key and details, ingestion ended | `200`, the same connection. No `job_id` or `Location` |
+| Same key, different details | `422 idempotency_key_reused` |
+| No key | `202`, a new connection each time |
+
+- The details are the label, host, database, role and schemas. The password isn't compared or stored.
+- Keys are separate for each user, and last until the connection is disconnected or expires.
+- A repeated request is answered even if you have reached the connection limit since.
+- It still counts toward the limit of 10 connection changes a minute.
+
 ## Errors
 
 Every error has a `detail` for people and a `code` for programs:
@@ -135,6 +155,7 @@ also include `execution_trace`.
 | 409 | `connection_not_ready` | Ingestion is running or failed |
 | 409 | `ingest_in_progress` | Re-ingesting a connection that already has an unfinished job |
 | 409 | `schema_stale` | The connection expired. Re-ingest it |
+| 422 | `idempotency_key_reused` | The `Idempotency-Key` was already used for a different connection |
 | 422 | `too_many_tables` | The selected schemas have more tables than one connection allows |
 | 422 | `validation_error` | Missing or invalid fields, or a body that isn't JSON |
 | 429 | `free_tier_exhausted` | A free-tier limit was reached |

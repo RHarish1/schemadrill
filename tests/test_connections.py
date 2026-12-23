@@ -415,7 +415,7 @@ def test_create_connection_success(monkeypatch):
         job_id="66666666-7777-8888-9999-000000000000",
     )
     monkeypatch.setattr(
-        "app.api.connections.start_connection", lambda *args, **kwargs: mock_summary
+        "app.api.connections.start_connection", lambda *args, **kwargs: (mock_summary, True)
     )
 
     with TestClient(app) as client:

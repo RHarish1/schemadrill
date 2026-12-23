@@ -2,8 +2,9 @@ import asyncio
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import Annotated
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Header, Request, Response
 from fastapi.responses import JSONResponse
 
 from app.api.deps import AppSettings, SignedInUser, decoded_db_url_header
@@ -70,7 +71,12 @@ def _to_json(summary: TenantConnectionSummary) -> dict[str, object]:
 
 
 def _accepted(request: Request, summary: TenantConnectionSummary) -> Response:
-    """202: the tables were read, and a worker embeds them after this response."""
+    """202: the tables were read, and a worker embeds them after this response.
+
+    200 if a repeated request finds that the ingestion has already ended.
+    """
+    if summary.job_id is None:
+        return JSONResponse(content=_to_json(summary))
     request.app.state.ingest_worker.wake()
     return JSONResponse(
         status_code=202,
@@ -96,21 +102,28 @@ async def inspect_db_connection(
 
 @router.post("/api/connections")
 async def create_connection(
-    request: Request, payload: CreateConnectionRequest, user: SignedInUser, settings: AppSettings
+    request: Request,
+    payload: CreateConnectionRequest,
+    user: SignedInUser,
+    settings: AppSettings,
+    idempotency_key: Annotated[str | None, Header(min_length=1, max_length=255)] = None,
 ) -> Response:
     await _limit_changes(request, user.user_id, settings)
     with _user_database(request, user.user_id, settings) as info:
-        summary = await asyncio.to_thread(
+        summary, is_new = await asyncio.to_thread(
             start_connection,
             user.user_id,
             payload.label,
             payload.schemas,
             info,
             settings,
+            idempotency_key,
         )
-        request.app.state.metrics.increment("connections_created")
+        if is_new:
+            request.app.state.metrics.increment("connections_created")
         logger.info(
-            "connection_created request_id=%s user_id=%s connection_id=%s host=%s job_id=%s",
+            "%s request_id=%s user_id=%s connection_id=%s host=%s job_id=%s",
+            "connection_created" if is_new else "connection_create_repeated",
             get_request_id(),
             user.user_id,
             summary.id,

@@ -167,6 +167,7 @@ erDiagram
         text database
         text role_name
         text_array schemas
+        text idempotency_key "unique per user, may be null"
         text ingest_status "running, ready, failed"
         int table_count
         timestamptz ingested_at
@@ -233,6 +234,7 @@ control-plane connection reads and writes those tables.
 | 22 | **Browser memory-only secret isolation for BYOK (`apiKey` in JS module closure, non-sensitive preferences in `sessionStorage`)** | Mitigates CodeQL CWE-312 (`js/clear-text-storage-of-sensitive-data`) and prevents XSS web storage exfiltration of user LLM keys | Re-entering API key required after a full browser tab reload. Database connection strings are not covered: they are kept in `sessionStorage` |
 | 23 | **Zero-dependency client-side PDF 1.4 export & CSV formula-injection guard (`frontend/src/utils/export.ts`)** | Produces multi-page PDF reports (question, SQL, metadata, paginated table up to 500 rows, auto portrait/landscape) and CWE-1236-safe CSV files in the browser with zero server CPU/egress or npm supply-chain risk | PDF uses standard Type1 `WinAnsiEncoding` fonts (`Helvetica`, `Courier`) and caps at 500 rows (full rows via CSV) |
 | 24 | **User-database ingestion runs in a background worker**, fed by a job queue in PostgreSQL. The request only reads the table definitions. Embeddings go into a separate `tenant_schema_embeddings` table | Only the request has the credentials, so it does the one step that needs them. A restart doesn't lose the job. A separate table keeps the serving role off tenant data | Embedding shares the CPU with questions, and Cloud Run must keep the CPU on after a response. Limit of 200 tables. Re-ingest rebuilds everything |
+| 25 | **Optional `Idempotency-Key` on `POST /api/connections`**, stored on the connection row | A lost answer no longer leads to a duplicate connection. The key and the connection are saved together, so no separate store is needed | Only this endpoint has it. Reloading the page or changing the label starts a new attempt |
 
 ## 8. Known gaps and risks (honest list)
 
@@ -240,7 +242,7 @@ control-plane connection reads and writes those tables.
 - The control-plane connection is an owner or writer role until a dedicated role (`schemadrill_app`) exists.
 - The SQL guard blocks functions by name (a denylist). Database privileges are the stronger boundary.
 - Demo queries have no statement timeout in the application code.
-- Ingestion has known problems: expired connections can't be re-ingested, failed ones count toward the limit, and exceeding the table limit gives a generic error. See [ingestion.md](ingestion.md#known-problems).
+- An expired connection can't be re-ingested once it has been cleaned up. See [ingestion.md](ingestion.md#known-problems).
 - Demo schemas have no embeddings until each is ingested by hand. Rows for dropped demo tables are never removed.
 - Embeddings don't record which model produced them.
 - Leaving the Neon Auth issuer or audience unset skips that JWT check.

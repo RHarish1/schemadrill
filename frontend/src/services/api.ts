@@ -246,13 +246,25 @@ export function inspectDbConnection(dbUrl: string) {
   );
 }
 
-export function createDbConnection(dbUrl: string, payload: CreateConnectionRequest) {
+/** crypto.randomUUID() is missing in older browsers and on plain http:// pages. This isn't. */
+export function newIdempotencyKey(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** Repeating a call with the same key returns the first call's connection, not a second one. */
+export function createDbConnection(
+  dbUrl: string,
+  payload: CreateConnectionRequest,
+  idempotencyKey: string,
+) {
   return request<TenantConnectionSummary>(
     "/api/connections",
     {
       method: "POST",
       headers: {
         "X-DB-Url": encodeURIComponent(dbUrl.trim()),
+        "Idempotency-Key": idempotencyKey,
       },
       body: JSON.stringify(payload),
     },

@@ -13,8 +13,15 @@ CREATE TABLE IF NOT EXISTS public.tenant_connections (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Sent by the client, so that a repeated connect request returns the first one's connection.
+ALTER TABLE public.tenant_connections
+  ADD COLUMN IF NOT EXISTS idempotency_key text;
+
 CREATE INDEX IF NOT EXISTS tenant_connections_user_id_idx
   ON public.tenant_connections(user_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS tenant_connections_idempotency_key_idx
+  ON public.tenant_connections(user_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS public.tenant_schema_embeddings (
   connection_id uuid NOT NULL REFERENCES public.tenant_connections(id) ON DELETE CASCADE,

@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ApiRequestError,
   createDbConnection,
   deleteDbConnection,
   inspectDbConnection,
+  newIdempotencyKey,
   reingestDbConnection,
 } from "../services/api";
 import {
@@ -56,6 +57,8 @@ export default function ConnectionsModal({
   const [inspectedSchemas, setInspectedSchemas] = useState(null);
   const [selectedSchemas, setSelectedSchemas] = useState([]);
   const [inspectedUrl, setInspectedUrl] = useState("");
+  // The key and details of the last connect attempt, so that clicking Connect again repeats it.
+  const lastAttempt = useRef(null);
   const [flowError, setFlowError] = useState(initialError);
   const [flowNotice, setFlowNotice] = useState(null);
 
@@ -65,19 +68,24 @@ export default function ConnectionsModal({
   const [copiedSql, setCopiedSql] = useState(null);
   const [guideOpen, setGuideOpen] = useState(false);
 
+  function forgetInspectedDatabase() {
+    setInspectedUrl("");
+    setInspectedSchemas(null);
+    setSelectedSchemas([]);
+    lastAttempt.current = null;
+  }
+
   useEffect(() => {
     if (open) {
       setFlowError(initialError);
       setFlowNotice(null);
       setReconnectTargetId(initialReconnectId);
       setReconnectUrlInput("");
-      if (!initialReconnectId) {
-        setConnUrlInput("");
-        setInspectedUrl("");
-        setInspectedSchemas(null);
-        setSelectedSchemas([]);
-        setLabelInput("");
-      }
+    }
+    if (!open || !initialReconnectId) {
+      setConnUrlInput("");
+      forgetInspectedDatabase();
+      setLabelInput("");
     }
   }, [open, initialError, initialReconnectId]);
 
@@ -105,6 +113,7 @@ export default function ConnectionsModal({
     try {
       const res = await inspectDbConnection(trimmed);
       const schemas = res.schemas || [];
+      lastAttempt.current = null;
       setInspectedSchemas(schemas);
       setInspectedUrl(trimmed);
       const defaults = schemas.filter((s) => s.table_count > 0).map((s) => s.schema_name);
@@ -134,20 +143,18 @@ export default function ConnectionsModal({
     if (!inspectedUrl || !selectedSchemas.length || connecting) return;
     const cleanLabel = labelInput.trim() || "My Neon DB";
     const urlToUse = inspectedUrl;
-    // Clear secret from component state right after submit.
-    setInspectedUrl("");
-    setConnUrlInput("");
+    const payload = { label: cleanLabel, schemas: selectedSchemas };
+    const details = JSON.stringify(payload);
+    if (lastAttempt.current?.details !== details) {
+      lastAttempt.current = { details, key: newIdempotencyKey() };
+    }
     setConnecting(true);
     setFlowError(null);
     setFlowNotice(null);
     try {
-      const created = await createDbConnection(urlToUse, {
-        label: cleanLabel,
-        schemas: selectedSchemas,
-      });
+      const created = await createDbConnection(urlToUse, payload, lastAttempt.current.key);
       setDbCredential(created.id, urlToUse);
-      setInspectedSchemas(null);
-      setSelectedSchemas([]);
+      forgetInspectedDatabase();
       setLabelInput("");
       setFlowNotice(`Connected "${created.label}". You can ask questions once its schema is ready.`);
       await onConnectionsChanged?.();
@@ -156,7 +163,14 @@ export default function ConnectionsModal({
         onClose();
         return;
       }
-      setFlowError(err instanceof ApiRequestError ? err.message : "Could not connect.");
+      // Otherwise the string stays in memory, so that Connect can be clicked again.
+      if (err.code === "db_credentials_rejected") forgetInspectedDatabase();
+      const noAnswer = !(err instanceof ApiRequestError) || err.status === undefined;
+      setFlowError(
+        noAnswer
+          ? "We didn't get an answer. Click Connect again: it won't add the database twice."
+          : err.message,
+      );
     } finally {
       setConnecting(false);
     }
@@ -385,10 +399,7 @@ export default function ConnectionsModal({
                 <button
                   type="button"
                   className="btn-secondary"
-                  onClick={() => {
-                    setInspectedSchemas(null);
-                    setInspectedUrl("");
-                  }}
+                  onClick={forgetInspectedDatabase}
                   disabled={connecting}
                 >
                   Cancel

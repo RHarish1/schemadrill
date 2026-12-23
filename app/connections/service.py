@@ -43,6 +43,15 @@ class ConnectionMismatchError(Exception):
         self.message = message
 
 
+class IdempotencyKeyReusedError(Exception):
+    def __init__(
+        self, message: str = "This Idempotency-Key was already used for a different connection."
+    ):
+        super().__init__(message)
+        self.code = "idempotency_key_reused"
+        self.message = message
+
+
 @dataclass(frozen=True)
 class TenantConnectionSummary:
     id: str
@@ -192,6 +201,44 @@ def _lock_user(connection: psycopg.Connection, user_id: str) -> None:
     )
 
 
+def _find_earlier_attempt(
+    connection: psycopg.Connection,
+    user_id: str,
+    idempotency_key: str | None,
+    label: str,
+    schemas: list[str],
+    info: ParsedConnectionInfo,
+) -> TenantConnectionSummary | None:
+    """The connection this key already created, if any. The password is never compared."""
+    if idempotency_key is None:
+        return None
+    row = connection.execute(
+        f"""
+        SELECT {_SUMMARY_COLUMNS} FROM public.tenant_connections
+        WHERE user_id = %s AND idempotency_key = %s
+        """,
+        (user_id, idempotency_key),
+    ).fetchone()
+    if row is None:
+        return None
+    earlier = _summary(row)
+    if (
+        earlier.label != label
+        or set(earlier.schemas) != set(schemas)
+        or not _is_same_database(earlier, info)
+    ):
+        raise IdempotencyKeyReusedError()
+    return earlier
+
+
+def _is_same_database(stored: TenantConnectionSummary, info: ParsedConnectionInfo) -> bool:
+    return (
+        stored.host.lower() == info.host.lower()
+        and stored.database == info.database
+        and stored.role_name == info.user
+    )
+
+
 def _read_definitions(
     info: ParsedConnectionInfo, schemas: list[str], settings: Settings
 ) -> list[TableDefinition]:
@@ -207,8 +254,13 @@ def start_connection(
     schemas: list[str],
     info: ParsedConnectionInfo,
     settings: Settings | None = None,
-) -> TenantConnectionSummary:
-    """Read the user's tables, then save the connection together with a job to embed them."""
+    idempotency_key: str | None = None,
+) -> tuple[TenantConnectionSummary, bool]:
+    """Read the user's tables, then save the connection together with a job to embed them.
+
+    Returns the connection and whether it is new. Repeating a request with the same key returns
+    the first one's connection, even if the user has reached the limit since.
+    """
     settings = settings or get_settings()
     reap_expired_and_stale_connections(settings)
 
@@ -217,21 +269,28 @@ def start_connection(
             "At least one schema must be selected for ingestion", code="db_credentials_rejected"
         )
 
-    # Checked first without the lock, so a full account doesn't wake the user's database.
+    attempt = (user_id, idempotency_key, label, schemas, info)
+
+    # Checked first without the lock, so these cases don't wake the user's database.
     with psycopg.connect(settings.control_plane_database_url) as admin_conn:
+        if earlier := _find_earlier_attempt(admin_conn, *attempt):
+            return earlier, False
         _check_connection_limit(admin_conn, user_id, settings)
 
     definitions = _read_definitions(info, schemas, settings)
 
     with psycopg.connect(settings.control_plane_database_url) as admin_conn:
         _lock_user(admin_conn, user_id)
+        if earlier := _find_earlier_attempt(admin_conn, *attempt):
+            return earlier, False
         _check_connection_limit(admin_conn, user_id, settings)
         connection_id = admin_conn.execute(
             """
             INSERT INTO public.tenant_connections (
-              user_id, label, host, database, role_name, schemas, ingest_status, expires_at
+              user_id, label, host, database, role_name, schemas, idempotency_key,
+              ingest_status, expires_at
             )
-            VALUES (%s, %s, %s, %s, %s, %s, 'running', now() + make_interval(hours => %s))
+            VALUES (%s, %s, %s, %s, %s, %s, %s, 'running', now() + make_interval(hours => %s))
             RETURNING id
             """,
             (
@@ -241,11 +300,12 @@ def start_connection(
                 info.database,
                 info.user,
                 schemas,
+                idempotency_key,
                 settings.connection_ttl_hours,
             ),
         ).fetchone()[0]
         add_job(admin_conn, connection_id, user_id, definitions)
-        return _load_connection(admin_conn, str(connection_id), user_id)
+        return _load_connection(admin_conn, str(connection_id), user_id), True
 
 
 def list_connections(
@@ -303,11 +363,7 @@ def start_reingest(
     """
     settings = settings or get_settings()
     stored = get_connection(connection_id, user_id, settings)
-    if (
-        stored.host.lower() != info.host.lower()
-        or stored.database != info.database
-        or stored.role_name != info.user
-    ):
+    if not _is_same_database(stored, info):
         raise ConnectionMismatchError(
             "Provided credentials do not match stored connection host, database, or role."
         )
