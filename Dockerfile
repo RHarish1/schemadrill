@@ -18,19 +18,18 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
-COPY wheels ./wheels
 
-RUN if ls /app/wheels/*.whl >/dev/null 2>&1; then \
-      pip install --no-cache-dir --no-index --find-links=/app/wheels -r requirements.txt; \
-    else \
-      pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple torch && \
-      pip install --no-cache-dir -r requirements.txt; \
-    fi
+# pip 25.1+ resumes a download that breaks partway, which the large Torch wheel often does.
+RUN pip install --no-cache-dir --retries 10 "pip>=25.2"
+
+# CPU-only Torch first, so requirements.txt doesn't pull in the CUDA build.
+RUN pip install --no-cache-dir --retries 10 --resume-retries 20 --timeout 120 \
+      --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple torch && \
+    pip install --no-cache-dir --retries 10 --resume-retries 20 --timeout 120 -r requirements.txt
 
 COPY pyproject.toml .
 COPY app ./app
 COPY ingest ./ingest
-COPY eval ./eval
 COPY evaluation ./evaluation
 COPY scripts ./scripts
 COPY tests ./tests

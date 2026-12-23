@@ -18,9 +18,9 @@ Connect a DB    app.main -> app.connections.service
 
 Demo ingestion  ingest.schema_ingest -> app.schema, app.embedding
 
-Evaluation      evaluation.runner -> eval.run_benchmark -> app.pipeline, eval.evaluator
-                evaluation.run_benchmark -> evaluation.benchmark -> app.pipeline, eval.evaluator
-                eval.evaluator -> eval.result_compare, app.sql_judge
+Evaluation      evaluation.runner -> evaluation.live -> app.pipeline, evaluation.evaluator
+                evaluation.run_benchmark -> evaluation.benchmark -> app.pipeline, evaluation.evaluator
+                evaluation.evaluator -> evaluation.result_compare, app.sql_judge
 ```
 
 ## HTTP, configuration and contracts
@@ -131,12 +131,12 @@ scripts on first sign-in, and loads both dataset scripts for each new user.
 
 | Module | Responsibility |
 | --- | --- |
-| `eval/evaluator.py` | Runs gold and generated SQL and records both outcomes |
-| `eval/result_compare.py` | Compares results: column count and order matter, row order doesn't, duplicates kept, numbers normalized. Names matter only if both results are empty |
-| `eval/models.py` | Reporting models |
-| `eval/run_benchmark.py` | Live runner that writes JSONL. `eval/run_eval.py` is an alias |
-| `eval/run_benchmark_matrix.py` | Runs the 2×2 retry and foreign-key matrix |
-| `eval/benchmark.py` | Infrastructure check: pgvector, HNSW, Chinook tables and lookup latency. Not SQL accuracy |
+| `evaluation/evaluator.py` | Runs gold and generated SQL and records both outcomes |
+| `evaluation/result_compare.py` | Compares results: column count and order matter, row order doesn't, duplicates kept, numbers normalized. Names matter only if both results are empty |
+| `evaluation/models.py` | Reporting models |
+| `evaluation/live.py` | Live runner that writes JSONL |
+| `evaluation/live_matrix.py` | Runs the 2×2 retry and foreign-key matrix |
+| `evaluation/check_database.py` | Infrastructure check: pgvector, HNSW, Chinook tables and lookup latency. Not SQL accuracy |
 | `evaluation/runner.py` | Dataset-facing command: live, or `--gold-as-generated` without an LLM |
 | `evaluation/run_benchmark.py`, `benchmark.py` | Instrumented runs, repetitions, and five configurations including full schema |
 | `evaluation/datasets.py` | Dataset registry and the `/api/datasets` catalog |
@@ -144,7 +144,7 @@ scripts on first sign-in, and loads both dataset scripts for each new user.
 
 | Questions | Count |
 | --- | --- |
-| `eval/questions.json` (Chinook) | 23 |
+| `evaluation/chinook/questions.json` (Chinook) | 23 |
 | `evaluation/chinook/cases.json` (deploy gate) | 5 |
 | E-commerce (version 2), organization, complex synthetic | 6 each |
 

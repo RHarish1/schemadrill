@@ -15,7 +15,3 @@ frontend/dist/
 frontend/.env
 frontend/.env.local
 node_modules/
-
-!wheels/
-wheels/*.whl
-!wheels/.gitkeep

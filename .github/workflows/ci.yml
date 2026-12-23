@@ -52,7 +52,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip download --retries 10 --timeout 120 --dest wheels --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple -r requirements.txt
       - run: docker compose config -q
       - run: docker compose build app
       - run: docker compose up -d db
@@ -66,7 +65,7 @@ jobs:
           done
           docker compose logs db
           exit 1
-      - run: docker compose run --rm app python -m eval.benchmark
+      - run: docker compose run --rm app python -m evaluation.check_database
       - name: Check foreign-key lookups as a SELECT-only role
         run: |
           docker compose run --rm \

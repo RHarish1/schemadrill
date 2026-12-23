@@ -1,6 +1,6 @@
 from app.models import QueryResult
-from eval.models import SQLEvalResult
-from eval.run_benchmark import load_questions, run
+from evaluation.live import load_questions, run
+from evaluation.models import SQLEvalResult
 from evaluation.runner import run_evaluator_smoke
 
 
@@ -12,7 +12,7 @@ def test_benchmark_reports_sql_accuracy_without_result_comparison(monkeypatch, t
         encoding="utf-8",
     )
     monkeypatch.setattr(
-        "eval.run_benchmark.run_pipeline",
+        "evaluation.live.run_pipeline",
         lambda question, db, pre_execute_check: (
             pre_execute_check("SELECT name FROM chinook.artist")
             or QueryResult(
@@ -24,7 +24,7 @@ def test_benchmark_reports_sql_accuracy_without_result_comparison(monkeypatch, t
         ),
     )
     monkeypatch.setattr(
-        "eval.run_benchmark.evaluate_sql_pair",
+        "evaluation.live.evaluate_sql_pair",
         lambda question_id, gold_sql, generated_sql, connection_factory: SQLEvalResult(
             question_id=question_id,
             gold_sql=gold_sql,

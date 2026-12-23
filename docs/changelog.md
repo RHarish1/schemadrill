@@ -67,7 +67,7 @@ Derived from `git log` (2026-09-26 to 2026-11-29). Hashes are abbreviated.
 | Evaluation | Comparator dropped duplicates (`set(rows)`), mishandled ints vs decimals | Multiset comparison and numeric normalization | `23349c7`, `a23e914` |
 | Evaluation | Unaliased aggregates produced false mismatches | Compare column count, order, and values (Spider/BIRD style) | `b2a71bf` |
 | Evaluation | Smoke tests exited 0 on failed queries | Fail fast when accuracy or success < 1.0 | `7a13432`, `1d34e0a` |
-| Docker | Large torch wheel downloads broke the build | Offline `wheels/` cache and `--no-index` install | `e2650ba` |
+| Docker | Large torch wheel downloads broke the build | Offline `wheels/` cache and `--no-index` install (cache removed later) | `e2650ba` |
 | Cloud Build | 331 MB wheel upload | `.gcloudignore` for `*.whl`, PyPI fallback in Dockerfile | `ffe92c9` |
 | Cloud Build | Custom service account needed a logs bucket | `CLOUD_LOGGING_ONLY` | `6f4b804` |
 | Cloud Build | Eval step needed `DATABASE_URL` and `GEMINI_API_KEY` | Inject from Secret Manager via `availableSecrets` | `73d9a4e`, `0b57863` |

@@ -4,9 +4,9 @@ from pathlib import Path
 from typing import Any
 
 from app.db import readonly_connection
-from eval.evaluator import evaluate_sql_pair
-from eval.run_benchmark import run
 from evaluation.bird.loader import find_split, load_questions
+from evaluation.evaluator import evaluate_sql_pair
+from evaluation.live import run
 
 
 def run_evaluator_smoke(questions_path: str, dataset: str) -> dict[str, Any]:

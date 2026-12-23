@@ -5,8 +5,8 @@ from typing import Any
 from psycopg.rows import tuple_row
 
 from app.sql_judge import judge_sql
-from eval.models import SQLEvalResult
-from eval.result_compare import compare_result_sets
+from evaluation.models import SQLEvalResult
+from evaluation.result_compare import compare_result_sets
 
 
 def execute_for_evaluation(

@@ -19,8 +19,8 @@ The numbers below are historical snapshots, labelled with the commit that added 
 
 | Benchmark Suite | Questions | Result-Set Accuracy | SQL Execution Success | Mean Latency | Median (p50) | p95 Latency | Avg Prompt Tokens |
 |:---|---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| Chinook Extended Suite (`eval/questions.json`, `no_retry_no_fk`) | 23 | 82.6% (19/23)\* | 100.0% (23/23) | 5.98s | 4.27s | 16.70s | ~240 |
-| Chinook Extended Suite (`eval/questions.json`, `retry_no_fk`) | 23 | 82.6% (19/23)\* | 100.0% (23/23) | 7.70s | 5.32s | 19.97s | ~240 |
+| Chinook Extended Suite (`evaluation/chinook/questions.json`, `no_retry_no_fk`) | 23 | 82.6% (19/23)\* | 100.0% (23/23) | 5.98s | 4.27s | 16.70s | ~240 |
+| Chinook Extended Suite (`evaluation/chinook/questions.json`, `retry_no_fk`) | 23 | 82.6% (19/23)\* | 100.0% (23/23) | 7.70s | 5.32s | 19.97s | ~240 |
 | Chinook Deploy Gate (`evaluation/chinook/cases.json`) | 5 | 100.0% (5/5) | 100.0% (5/5) | 6.79s (2.6s warm) | 3.02s | 15.73s | 238 |
 | E-commerce Multi-Table (6 tables, `top_k=3`, No FK expansion) | 6 | 83.3% (5/6) | 83.3% (5/6) | 8.21s | 5.92s | 26.22s | ~290 |
 | E-commerce Multi-Table (6 tables, `top_k=3`, + 1-Hop FK Expansion) | 6 | 100.0% (6/6) | 100.0% (6/6) | 8.65s | 6.10s | 26.50s | ~380 |
@@ -183,8 +183,8 @@ docker compose run --rm app \
 Run a live benchmark:
 
 ```sh
-docker compose exec app python -m eval.run_benchmark \
-  --questions eval/questions.json \
+docker compose exec app python -m evaluation.live \
+  --questions evaluation/chinook/questions.json \
   --dataset chinook \
   --output /tmp/schemadrill-results.jsonl
 ```
@@ -192,8 +192,8 @@ docker compose exec app python -m eval.run_benchmark \
 Run the retry and foreign-key retrieval ablation matrix:
 
 ```sh
-docker compose exec -T app python -m eval.run_benchmark_matrix \
-  --questions eval/questions.json \
+docker compose exec -T app python -m evaluation.live_matrix \
+  --questions evaluation/chinook/questions.json \
   --db chinook \
   --output-dir /tmp/schemadrill-ablation
 docker compose cp app:/tmp/schemadrill-ablation ./benchmark-results

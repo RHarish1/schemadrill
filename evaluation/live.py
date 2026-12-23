@@ -7,8 +7,8 @@ from typing import Any
 from app.config import Settings
 from app.db import readonly_connection
 from app.pipeline import run_pipeline
-from eval.evaluator import evaluate_sql_pair
-from eval.models import SQLEvalSummary
+from evaluation.evaluator import evaluate_sql_pair
+from evaluation.models import SQLEvalSummary
 
 
 def load_questions(path: str, db: str | None, limit: int | None) -> list[dict[str, Any]]:
@@ -140,7 +140,7 @@ def run(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run SchemaDrill prompts sequentially")
-    parser.add_argument("--questions", default="eval/questions.json")
+    parser.add_argument("--questions", default="evaluation/chinook/questions.json")
     parser.add_argument("--output", help="Optional JSONL result file")
     parser.add_argument("--db", help="Only run questions for this schema")
     parser.add_argument("--limit", type=int, help="Run only the first N matching questions")

@@ -90,7 +90,7 @@ def run_matrix(
         command = [
             sys.executable,
             "-m",
-            "eval.run_benchmark",
+            "evaluation.live",
             "--questions",
             str(questions),
             "--output",
@@ -140,7 +140,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Run all retry/FK combinations and compare result accuracy and latency"
     )
-    parser.add_argument("--questions", type=Path, default=Path("eval/questions.json"))
+    parser.add_argument("--questions", type=Path, default=Path("evaluation/chinook/questions.json"))
     parser.add_argument("--output-dir", type=Path, default=Path("benchmark-results"))
     parser.add_argument("--db", help="Only run questions for this schema")
     parser.add_argument("--limit", type=int, help="Run only the first N matching questions")

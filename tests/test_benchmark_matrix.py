@@ -1,4 +1,4 @@
-from eval.run_benchmark_matrix import RUNS, build_report
+from evaluation.live_matrix import RUNS, build_report
 
 
 def _summary(result_matches, examples, mean_elapsed_ms):

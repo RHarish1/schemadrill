@@ -81,11 +81,11 @@ The previous benchmark called successful pipeline execution `execution_accuracy`
 - row counts and result column names
 - gold and generated execution errors
 
-`eval/models.py` contains the Pydantic `SQLEvalResult` and `SQLEvalSummary` boundary models. `eval/evaluator.py` executes gold and generated SQL independently against the same database and records each outcome. `eval/run_benchmark.py` reports canonical result-set accuracy and keeps `execution_match`/`execution_accuracy` aliases for compatibility; `ast_match` remains a separate diagnostic.
+`evaluation/models.py` contains the Pydantic `SQLEvalResult` and `SQLEvalSummary` boundary models. `evaluation/evaluator.py` executes gold and generated SQL independently against the same database and records each outcome. `evaluation/live.py` reports canonical result-set accuracy and keeps `execution_match`/`execution_accuracy` aliases for compatibility; `ast_match` remains a separate diagnostic.
 
 ### Result Comparison Semantics
 
-`eval/result_compare.py` currently uses these explicit rules:
+`evaluation/result_compare.py` currently uses these explicit rules:
 
 - column order is significant;
 - row order is ignored;
@@ -134,13 +134,15 @@ The fix was to make dependency installation offline and deterministic:
 3. Copy `wheels/` into the image and install with `pip --no-index --find-links=/app/wheels`.
 4. Add the same wheel-download step to CI before `docker compose build`, because the cache is intentionally ignored by Git and is generated in fresh CI workspaces.
 
+The `wheels/` cache was later removed. Cloud Build never used it, because `.gcloudignore` excluded the wheels, and installed from the package indexes. The Dockerfile now always does that, and first upgrades pip to a version that resumes a download broken partway (`--resume-retries`), which was the original failure.
+
 The Dockerfile already copied `app/`, `ingest/`, `eval/`, and `scripts/`; this preserved the earlier `ModuleNotFoundError: No module named 'ingest'` fix. Compose still publishes host port 8000. A separate Quarry port conflict was not present during final verification; when another service owns that port, stop that service or change only the host side of the mapping.
 
 Final container verification passed locally:
 
 - offline wheel resolution passed;
 - Docker image build passed;
-- `python -m eval.benchmark` passed with the pgvector extension, HNSW index, and Chinook tables detected;
+- `python -m eval.benchmark` (now `evaluation.check_database`) passed with the pgvector extension, HNSW index, and Chinook tables detected;
 - `import ingest.schema_ingest` passed inside the image;
 - the API container reached healthy state and `/health` returned `{"status":"ok"}`.
 
@@ -148,7 +150,7 @@ The five-case packaged Chinook sanity run also returned `execution_accuracy=1.0`
 
 ## Dataset And CI Split
 
-The dataset-oriented entry point is `python -m evaluation.runner`. Chinook cases live in `evaluation/chinook/cases.json` and remain the fast deterministic regression set. BIRD Mini-Dev is documented under `evaluation/bird/` as an opt-in dataset; its data is not committed. The older `eval/` package remains the implementation and compatibility layer; `evaluation/` is the dataset-facing namespace.
+The dataset-oriented entry point is `python -m evaluation.runner`. Chinook cases live in `evaluation/chinook/cases.json` and remain the fast deterministic regression set. BIRD Mini-Dev is documented under `evaluation/bird/` as an opt-in dataset; its data is not committed. The older `eval/` package has since been merged into `evaluation/`.
 
 Normal CI runs unit/evaluator tests, Docker/pgvector infrastructure checks, and `evaluation.runner --gold-as-generated` for the seeded Chinook cases. That smoke test validates evaluator correctness without requiring Gemini credentials. A live generation benchmark should be run manually or nightly once credentials, model availability, and a regression threshold are configured; BIRD is intentionally not a required push check yet.
 

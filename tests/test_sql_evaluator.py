@@ -1,8 +1,8 @@
 from contextlib import contextmanager
 from decimal import Decimal
 
-from eval.evaluator import _error_category, evaluate_sql_pair
-from eval.result_compare import compare_result_sets
+from evaluation.evaluator import _error_category, evaluate_sql_pair
+from evaluation.result_compare import compare_result_sets
 
 
 def test_identical_result_sets_match():

@@ -23,8 +23,8 @@ from app.config import Settings, get_settings
 from app.instrumentation import PipelineTelemetry
 from app.models import QueryResult
 from app.pipeline import run_pipeline
-from eval.evaluator import evaluate_sql_pair
 from evaluation.datasets import dataset_questions, get_dataset
+from evaluation.evaluator import evaluate_sql_pair
 
 MATRIX_CONFIGS = (
     {"name": "no_retry_no_fk", "disable_self_correction": True, "enable_fk_expansion": False},
