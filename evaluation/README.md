@@ -8,7 +8,7 @@ matters. "It ran without an error" is reported separately, because a wrong answe
 | --- | --- | --- | --- |
 | Evaluator check: the reference answers against themselves | 5, and 18 more on the other demo datasets | No | Every push |
 | Deploy check: [`cases.json`](chinook/cases.json) | 5 | Yes | Every deploy. One wrong answer stops it |
-| [`questions.json`](chinook/questions.json) | 23 | Yes | By hand |
+| Small benchmark: Chinook and three made-up databases | 41 | Yes | By hand |
 | [BIRD Mini-Dev](bird/README.md) | 500 | Yes | By hand, on GitHub |
 
 Only BIRD says much about accuracy. The others are small, and about tables made for this project.
@@ -24,12 +24,13 @@ Check the evaluator, without Gemini:
 docker compose run --rm app python -m evaluation.runner --gold-as-generated --dataset chinook
 ```
 
-Ask Gemini the 23 questions:
+Ask Gemini the 41 small questions, which takes about 7 minutes:
 
 ```sh
-docker compose exec app python -m evaluation.live \
-  --questions evaluation/chinook/questions.json --dataset chinook --output /tmp/results.jsonl
+docker compose exec app python -m evaluation.small
 ```
+
+[`small.py`](small.py) uses the same settings and pace as the BIRD run. If Gemini stops answering, there is no score.
 
 Compare with and without a second try, and with and without foreign-key expansion:
 
@@ -42,8 +43,8 @@ docker compose cp app:/tmp/matrix ./benchmark-results
 [`run_benchmark.py`](run_benchmark.py) also measures each stage's time, repeats runs, and can add a run that shows the model every
 table (`--matrix --repetitions 3`).
 
-These commands use `TOP_K` and `MAX_RETRIES` from the environment, which gives 3 tries by default. BIRD uses the site's own
-settings.
+These two use `TOP_K` and `MAX_RETRIES` from the environment, which gives 3 tries by default. The small benchmark and BIRD use the
+site's own settings.
 
 ## Old results
 
@@ -67,7 +68,8 @@ Most of the 4 misses in the later Chinook runs left out a column, such as the al
 
 | File | What it does |
 | --- | --- |
-| [`runner.py`](runner.py) | The main command, with or without Gemini |
+| [`runner.py`](runner.py) | The check on every push and deploy, with or without Gemini |
+| [`small.py`](small.py) | The small benchmark |
 | [`live.py`](live.py), [`live_matrix.py`](live_matrix.py) | Runs with Gemini, and the four-way comparison |
 | [`evaluator.py`](evaluator.py), [`result_compare.py`](result_compare.py) | Runs both queries and compares them |
 | [`run_benchmark.py`](run_benchmark.py), [`benchmark.py`](benchmark.py) | Timed and repeated runs |
