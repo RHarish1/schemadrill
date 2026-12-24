@@ -397,7 +397,9 @@ def build_pipeline_stages(
             raise _RetryStage(
                 kind,
                 guard_result.user_facing_message or "Security policy rejection",
-                model_detail=(guard_result.rejection_reason or "").partition("\n")[0],
+                model_detail=(
+                    guard_result.model_detail or guard_result.rejection_reason or ""
+                ).partition("\n")[0],
             )
 
         if guard_result.intent == "read" and _is_tableless_literal_reply(

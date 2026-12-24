@@ -1,10 +1,14 @@
+import logging
 from collections.abc import Iterable
 
 import sqlglot
 from sqlglot import exp
-from sqlglot.errors import ParseError
+from sqlglot.errors import ParseError, TokenError
 
 from app.models import SQLGuardConfig, SQLGuardResult
+
+# sqlglot logs SQL that it can't fully parse, and SQL can hold values from someone's question.
+logging.getLogger("sqlglot").setLevel(logging.CRITICAL)
 
 AUTHORIZATION_DENIED_MESSAGE = "You do not have access to the requested data."
 SECURITY_REJECTED_MESSAGE = "The generated query was rejected by the security policy."
@@ -319,6 +323,14 @@ def _collect_change_warnings(statements: list[exp.Expression]) -> list[str]:
     return list(dict.fromkeys(warnings))
 
 
+def _parse_error_reason(error: ParseError | TokenError) -> str:
+    """Say where parsing failed, without the SQL that the parser's own message quotes."""
+    details = getattr(error, "errors", None)  # A TokenError has none.
+    if not details:
+        return "SQL parse error"
+    return f"SQL parse error at line {details[0]['line']}, column {details[0]['col']}"
+
+
 def guard_sql(
     sql: str,
     allowed_tables: set[str],
@@ -328,11 +340,12 @@ def guard_sql(
     normalized_allowed = {table.lower() for table in allowed_tables}
     try:
         statements = [s for s in sqlglot.parse(sql, read="postgres") if s is not None]
-    except ParseError as error:
+    except (ParseError, TokenError) as error:  # TokenError: a quote is never closed.
         return SQLGuardResult(
             allowed=False,
             statement_type="UNKNOWN",
-            rejection_reason=f"SQL parse error: {error}",
+            rejection_reason=_parse_error_reason(error),
+            model_detail=f"SQL parse error: {error}",
             user_facing_message=SECURITY_REJECTED_MESSAGE,
         )
 

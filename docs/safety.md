@@ -62,9 +62,13 @@ What is kept where, and for how long, is in the [Neon guide](wiki/connect-neon.m
 
 **The logs**
 
-- For your own database, the question isn't logged. The names of the tables found for it are, and the database's hostname can be.
-- If the model writes SQL that can't be parsed, a piece of it is logged with the error. That piece can contain a value from your
-  question. I want to remove it.
+- For your own database, neither the question nor the SQL is logged. The names of the tables found for it are, and the database's
+  hostname can be.
+- If the model asks for a table it may not use, that name is logged too, even when it made the name up.
+- If the SQL can't be parsed, only the place of the mistake is logged. [`guard_sql()`](../app/sql_guard.py) keeps the parser's own
+  message for the retry, because it quotes the SQL, and that can contain a value from your question.
+- A crash I didn't plan for is logged with its error message, or I couldn't find the cause. Credentials are filtered out of it,
+  but it could still quote a piece of the SQL.
 
 **The app itself**
 

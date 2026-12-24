@@ -131,7 +131,8 @@ class SQLGuardResult(BaseModel):
     referenced_tables: list[str] = Field(default_factory=list)
     blocked_functions: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
-    rejection_reason: str | None = None
+    rejection_reason: str | None = None  # Logged. It may name a table, but never quote the SQL.
+    model_detail: str | None = None  # Only for the retry prompt: the parser's own message.
     user_facing_message: str | None = None
     limit_injected: bool = False
 

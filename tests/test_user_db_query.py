@@ -513,7 +513,8 @@ def test_user_db_undefined_table_adds_stale_hint(monkeypatch, caplog):
     assert "secretpw" not in caplog.text
 
 
-def test_a_value_from_a_users_row_never_reaches_the_model(monkeypatch, caplog):
+def _ask_a_users_database(monkeypatch, question: str, sql: str):
+    """Run a question whose every try gets this SQL. Returns the result and the prompts."""
     host = "ep-cool-123.us-east-2.aws.neon.tech"
     monkeypatch.setattr(
         "app.pipeline.parse_and_validate_db_url",
@@ -526,37 +527,61 @@ def test_a_value_from_a_users_row_never_reaches_the_model(monkeypatch, caplog):
     connection.__exit__.return_value = False
     monkeypatch.setattr("app.pipeline.connect_user_db", lambda *args, **kwargs: connection)
     monkeypatch.setattr("app.pipeline.dry_run", lambda conn, sql: None)
+    prompts = []
+    result = run_pipeline(
+        question,
+        "public",
+        settings=Settings(_env_file=None, preload_embedding_model=False, max_retries=2),
+        retrieve=lambda q, d, k: [
+            DDLBlock(
+                schema_name="public",
+                table_name="people",
+                ddl_text="CREATE TABLE public.people (name text, age text);",
+            )
+        ],
+        generate_sql=lambda messages, **_: prompts.append(messages) or SqlResponse(sql=sql),
+        user_id="user-1",
+        connection_summary=_sample_conn_summary(),
+        raw_db_url=SecretStr(f"postgresql://schemadrill_reader:secretpw@{host}/neondb"),
+    )
+    return result, prompts
 
+
+def test_a_value_from_a_users_row_never_reaches_the_model(monkeypatch, caplog):
     def execute(*args, **kwargs):
         raise psycopg.errors.InvalidTextRepresentation(
             'invalid input syntax for type integer: "Jane Doe"'
         )
 
     monkeypatch.setattr("app.pipeline.execute", execute)
-    prompts = []
 
     with caplog.at_level("INFO"):
-        result = run_pipeline(
-            "Sum the ages",
-            "public",
-            settings=Settings(_env_file=None, preload_embedding_model=False, max_retries=2),
-            retrieve=lambda q, d, k: [
-                DDLBlock(
-                    schema_name="public",
-                    table_name="people",
-                    ddl_text="CREATE TABLE public.people (age text);",
-                )
-            ],
-            generate_sql=lambda messages, **_: prompts.append(messages)
-            or SqlResponse(sql="SELECT sum(age::int) FROM public.people"),
-            user_id="user-1",
-            connection_summary=_sample_conn_summary(),
-            raw_db_url=SecretStr(f"postgresql://schemadrill_reader:secretpw@{host}/neondb"),
+        result, prompts = _ask_a_users_database(
+            monkeypatch, "Sum the ages", "SELECT sum(age::int) FROM public.people"
         )
 
     assert (result.status, result.reason) == ("failed", "Query execution failed.")
     assert "InvalidTextRepresentation (SQLSTATE 22P02)" in prompts[1][1]["content"]
     assert "Jane Doe" not in str(prompts) + result.model_dump_json() + caplog.text
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM public.people JOIN 5551234",
+        "SELECT age FROM public.people WHERE name = 'Jane Doe",
+        "EXPLAIN SELECT age FROM public.people WHERE name = 'Jane Doe'",
+    ],
+    ids=["unexpected-value", "unclosed-quote", "command"],
+)
+def test_sql_that_cannot_be_parsed_never_reaches_the_logs(monkeypatch, caplog, sql):
+    with caplog.at_level("INFO"):
+        result, prompts = _ask_a_users_database(monkeypatch, "How old is Jane Doe, 5551234?", sql)
+
+    assert (result.status, result.attempts) == ("failed", 2)
+    assert sql in prompts[1][1]["content"]
+    assert "pipeline_internal_telemetry" in caplog.text
+    assert "Jane" not in caplog.text and "5551234" not in caplog.text
 
 
 # ---------------------------------------------------------------------------

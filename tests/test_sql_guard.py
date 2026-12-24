@@ -137,6 +137,22 @@ def test_limit_policy_is_ast_based_and_explicit():
     assert fetch.allowed and not fetch.limit_injected
 
 
+@pytest.mark.parametrize(
+    ("sql", "reason"),
+    [
+        ("SELECT * FROM public.orders JOIN 5551234", "SQL parse error at line 1, column 40"),
+        ("SELECT id FROM public.orders WHERE name = 'Jane Doe", "SQL parse error"),
+    ],
+    ids=["unexpected-value", "unclosed-quote"],
+)
+def test_only_the_model_sees_the_parsers_message(sql, reason):
+    result = guard_sql(sql, ALLOWED)
+
+    assert (result.allowed, result.statement_type) == (False, "UNKNOWN")
+    assert result.rejection_reason == reason
+    assert "5551234" in result.model_detail or "Jane Do" in result.model_detail
+
+
 def test_guard_is_deterministic():
     sql = "WITH recent AS (SELECT * FROM public.orders) SELECT * FROM recent"
     results = [guard_sql(sql, ALLOWED, default_guard_config(50)).model_dump() for _ in range(10)]

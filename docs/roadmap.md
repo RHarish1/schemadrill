@@ -15,7 +15,6 @@ A load test on one CPU core, like the live server, with a stand-in for Gemini. Q
 
 ## Soon
 
-- **Keep the model's SQL out of the logs when it can't be parsed.** Today a piece of it is logged, even for a user's own database.
 - **Test every connection endpoint with a second user,** on a real Postgres.
 - **Create tables in a migration step,** not when the app first needs them. Then the app can run as a role that owns nothing.
 - **Load the demo data into the search automatically,** and remove tables that no longer exist.
