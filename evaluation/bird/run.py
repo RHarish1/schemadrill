@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -38,14 +39,18 @@ from app.reliability import (
 )
 from app.sql_guard import _is_cte_reference, default_guard_config, guard_sql
 from app.trace import InternalTrace
+from evaluation.bird import claude
 from evaluation.bird.loader import DATA_SHA256, BirdQuestion, load_questions, pick
 from evaluation.bird.score import fingerprint, report, same_result
 
 EXPECTED_PATH = Path(__file__).with_name("expected.json")
-# Used when Google refuses a request without saying how long to wait.
+# Used when a request is refused without saying how long to wait.
 BUSY_WAITS_SECONDS = (60, 120, 240, 480)
-# This many questions in a row without an answer means Gemini is down, not one odd question.
+# This many questions in a row without an answer means the model is down, not one odd question.
 MAX_UNANSWERED_IN_A_ROW = 3
+
+# Requests per minute. Gemini's free limit is low, and may be shared with the live site.
+PACE = {"gemini": 6, "claude": 60}
 
 COMPLETE, UNFINISHED, REFUSED = 0, 3, 4
 
@@ -64,15 +69,15 @@ _SETTINGS = (
 )
 
 
-class GeminiBusy(Exception):
+class ModelBusy(Exception):
     """No answer for this question now. It stays open and isn't scored."""
 
 
-class OutOfQuota(GeminiBusy):
-    """Google keeps refusing, or today's allowance is used up. Asking on won't help today."""
+class OutOfQuota(ModelBusy):
+    """Every try was refused, or today's allowance is used up. Asking on won't help today."""
 
 
-class GeminiRefused(Exception):
+class ModelRefused(Exception):
     """A rejected key or an unknown model. Waiting won't help."""
 
 
@@ -87,15 +92,15 @@ def _is_busy(error: Exception) -> bool:
 
 
 def _requested_wait(error: Exception) -> float | None:
-    """How long Google asks to wait. It's in the error body, not in a header."""
+    """How long we're asked to wait. Google says it in the error body, Claude in a header."""
     match = re.search(r"retryDelay\W+(\d+(?:\.\d+)?)s", str(error))
     return float(match[1]) if match else retry_after_seconds(provider_retry_after(error))
 
 
-class PacedGemini:
-    """Ask Gemini at a steady pace, and wait when it says no.
+class PacedModel:
+    """Ask a model at a steady pace, and wait when it says no.
 
-    Limits belong to the Google project, which may also serve the live site's users.
+    Gemini's limits belong to the Google project, which may also serve the live site's users.
     """
 
     def __init__(
@@ -139,10 +144,10 @@ class PacedGemini:
                 if is_invalid_key_error(error) or (
                     status is not None and 400 <= status < 500 and status != 429
                 ):
-                    raise GeminiRefused(sanitize_log_detail(str(error))) from error
+                    raise ModelRefused(sanitize_log_detail(str(error))) from error
                 if not _is_busy(error):
                     raise UnusableAnswer(type(error).__name__) from error
-                gave_up = OutOfQuota if status == 429 else GeminiBusy
+                gave_up = OutOfQuota if status == 429 else ModelBusy
                 if status == 429 and "PerDay" in str(error):
                     raise OutOfQuota("Today's Gemini allowance is used up") from error
                 if busy_wait is None:
@@ -150,8 +155,10 @@ class PacedGemini:
                 wait = _requested_wait(error) or busy_wait
                 retry_at = self._clock() + wait
                 if retry_at >= self._stop_at:
-                    raise OutOfQuota("No time left in this sitting to wait for Gemini") from error
-                print(f"  Gemini is busy ({status or 'network'}), waiting {wait:.0f} s", flush=True)
+                    raise OutOfQuota("No time left in this sitting to wait") from error
+                print(
+                    f"  The model is busy ({status or 'network'}), waiting {wait:.0f} s", flush=True
+                )
                 self._next_at = max(self._next_at, retry_at)
         raise AssertionError("unreachable")
 
@@ -170,7 +177,7 @@ def as_on_the_site(settings: Settings) -> Settings:
 
 
 def ask_gemini(messages: list[dict[str, str]]) -> SqlResponse:
-    """One request. PacedGemini does the retrying, so that retries keep the pace too."""
+    """One request. PacedModel does the retrying, so that retries keep the pace too."""
     routing = ModelRoutingState(
         model_name=get_settings().model_name, provider_max_attempts=1, max_total_provider_calls=1
     )
@@ -191,21 +198,21 @@ def _fetch(sql: str) -> list[tuple[Any, ...]]:
         return connection.execute(sql).fetchall()
 
 
-def answer(question: BirdQuestion, gemini: PacedGemini, settings: Settings) -> dict[str, Any]:
+def answer(question: BirdQuestion, model: PacedModel, settings: Settings) -> dict[str, Any]:
     """Ask one question through the real pipeline and score the SQL it ends up with."""
     gold_sql, needed = with_schema(question.gold_sql, question.db)
     # First, so that a broken database stops the run instead of looking like wrong answers.
     gold = _fetch(gold_sql)
     trace = InternalTrace(db=question.db)
-    lost_before = gemini.lost_seconds
+    lost_before = model.lost_seconds
     started = time.perf_counter()
     sql = error = None
     correct = False
     try:
         result = run_pipeline(
-            question.prompt, question.db, settings=settings, generate_sql=gemini, trace=trace
+            question.prompt, question.db, settings=settings, generate_sql=model, trace=trace
         )
-    except (GeminiBusy, GeminiRefused, psycopg.Error):
+    except (ModelBusy, ModelRefused, psycopg.Error):
         raise
     except UnusableAnswer as unusable:
         cause, error = "no_sql", str(unusable)
@@ -222,7 +229,7 @@ def answer(question: BirdQuestion, gemini: PacedGemini, settings: Settings) -> d
                 if not isinstance(failure, psycopg.errors.QueryCanceled):
                     raise
                 cause, error = "sql_error", "QueryCanceled"
-    seconds = time.perf_counter() - started - (gemini.lost_seconds - lost_before)
+    seconds = time.perf_counter() - started - (model.lost_seconds - lost_before)
     missing = needed - {name.lower() for name in trace.retrieved_tables}
     if missing:
         cause = "table_not_found"
@@ -321,26 +328,26 @@ def run(
     questions: Iterable[BirdQuestion],
     path: Path,
     records: list[dict[str, Any]],
-    gemini: PacedGemini,
+    model: PacedModel,
     settings: Settings,
 ) -> int:
     """Answer every question that has no record yet, saving each one at once."""
     answered = {record["id"] for record in records}
     todo = [question for question in questions if question.id not in answered]
     total = len(todo) + len(records)
-    for _sweep in range(2):  # Questions Gemini was too busy for get a second chance at the end.
+    for _sweep in range(2):  # Questions the model was too busy for get a second chance at the end.
         still_open = []
         in_a_row = 0
         for question in todo:
-            if gemini.out_of_time():
+            if model.out_of_time():
                 print("Out of time for this sitting", flush=True)
                 return UNFINISHED
             try:
-                record = answer(question, gemini, settings)
-            except GeminiRefused as error:
-                print(f"Gemini refused the request: {error}", flush=True)
+                record = answer(question, model, settings)
+            except ModelRefused as error:
+                print(f"The model refused the request: {error}", flush=True)
                 return REFUSED
-            except GeminiBusy as error:
+            except ModelBusy as error:
                 print(f"Question {question.id} stays open: {error}", flush=True)
                 still_open.append(question)
                 in_a_row += 1
@@ -367,13 +374,18 @@ def main() -> int:
     parser.add_argument("--output", type=Path, default="benchmark-results/bird/results.jsonl")
     parser.add_argument("--report", type=Path, help="Also write the report to this file")
     parser.add_argument("--questions", type=int, default=500)
-    parser.add_argument("--per-minute", type=float, default=6, help="Gemini requests per minute")
+    parser.add_argument("--model", choices=PACE, default="gemini", help="The site uses gemini")
+    parser.add_argument("--per-minute", type=float, help="Default: 6 for gemini, 60 for claude")
     parser.add_argument("--max-minutes", type=float, default=float("inf"))
     parser.add_argument("--check", action="store_true", help="Only test BIRD's own answers")
     parser.add_argument("--record-expected", metavar="URL", help="Rewrite expected.json")
     args = parser.parse_args()
-    if args.questions < 1 or args.per_minute <= 0:
+    per_minute = PACE[args.model] if args.per_minute is None else args.per_minute
+    if args.questions < 1 or per_minute <= 0:
         parser.error("--questions and --per-minute must be positive")
+    claude_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+    if args.model == "claude" and not claude_key:
+        parser.error("--model claude needs ANTHROPIC_API_KEY")
 
     questions = load_questions(args.data)
     if args.record_expected:
@@ -389,12 +401,18 @@ def main() -> int:
     from app.embedding import embed_query
 
     settings = as_on_the_site(get_settings())
-    gemini = PacedGemini(ask_gemini, args.per_minute, time.monotonic() + args.max_minutes * 60)
+    haiku = claude.ClaudeHaiku(claude_key) if args.model == "claude" else None
+    if haiku:
+        used = {"model_name": claude.MODEL, "provider_timeout_seconds": claude.TIMEOUT_SECONDS}
+        settings = settings.model_copy(update=used)
+    model = PacedModel(haiku or ask_gemini, per_minute, time.monotonic() + args.max_minutes * 60)
     chosen = pick(questions, args.questions)
     header, records = open_results(args.output, new_header(len(chosen), settings))
     embed_query("warm up")  # Loading the model isn't part of the first question's time.
-    status = run(chosen, args.output, records, gemini, settings)
+    status = run(chosen, args.output, records, model, settings)
     text = report(header, records)
+    if haiku:
+        text += f"\n{haiku.cost()}\n"
     print(text)
     if args.report:
         args.report.write_text(text, encoding="utf-8")

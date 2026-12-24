@@ -92,3 +92,4 @@ What was added, and the bugs worth remembering, oldest first.
 | Security | A piece of a mistyped password could reach the logs | Log only a code, and clean every log line | `8ab5325` |
 | Connections | Deleting a connection with an invalid ID gave a `500` | Check the ID first, answer `404` | `9acf568` |
 | Retrieval | With 6 tables per question, a needed one was missing for 76 of BIRD's 500 | Show a small database whole | `03edd0c` |
+| Security | SQL that couldn't be parsed reached the logs, and an unclosed quote gave a `500` | Log only where parsing failed, and let the model try again | `0ddd313` |

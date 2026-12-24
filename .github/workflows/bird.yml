@@ -1,7 +1,8 @@
 name: BIRD
+run-name: BIRD with ${{ inputs.model || 'gemini' }}
 
-# Started by hand. The daily timer only continues a run that didn't finish: GitHub stops a job after
-# 6 hours, and Gemini has daily limits, which reset at midnight Pacific time.
+# Started by hand. The daily timer only continues a Gemini run that didn't finish: GitHub stops a job
+# after 6 hours, and Gemini has daily limits, which reset at midnight Pacific time.
 on:
   workflow_dispatch:
     inputs:
@@ -9,10 +10,14 @@ on:
         description: Questions to ask. Fewer than 500 picks a fair mix, the same one every time.
         type: number
         default: 500
+      model:
+        description: The site uses gemini. claude is Claude Haiku 5.5, with the ANTHROPIC_API_KEY secret.
+        type: choice
+        options: [gemini, claude]
+        default: gemini
       per_minute:
-        description: Gemini requests per minute. The limit is shared with the key's whole project.
+        description: Requests per minute. Leave it empty for 6 with gemini, 60 with claude.
         type: number
-        default: 6
   schedule:
     - cron: "30 8 * * *"
 
@@ -20,8 +25,9 @@ permissions:
   contents: read
   actions: read
 
+# One run per model at a time, so a Claude run doesn't wait for hours behind a Gemini run.
 concurrency:
-  group: bird
+  group: bird-${{ inputs.model || 'gemini' }}
 
 jobs:
   find:
@@ -81,6 +87,11 @@ jobs:
       DATABASE_URL: postgresql://schemadrill_readonly:schemadrill@localhost:5432/bird_benchmark
       TQDM_DISABLE: "1"
     steps:
+      - name: Check that the Claude key is there
+        if: inputs.model == 'claude'
+        env:
+          KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: '[ -n "$KEY" ] || { echo "::error::Add the ANTHROPIC_API_KEY secret first"; exit 1; }'
       # The commit the run started with, so that one score never mixes two versions.
       - uses: actions/checkout@v4
         with:
@@ -104,21 +115,29 @@ jobs:
           path: benchmark-results/bird
           run-id: ${{ needs.find.outputs.run_id }}
           github-token: ${{ github.token }}
-      - name: Ask Gemini
+      - name: Ask the model
         id: ask
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ inputs.model == 'claude' && secrets.ANTHROPIC_API_KEY || '' }}
+          MODEL: ${{ inputs.model }}
           QUESTIONS: ${{ needs.find.outputs.questions }}
-          PER_MINUTE: ${{ inputs.per_minute || 6 }}
+          PER_MINUTE: ${{ inputs.per_minute }}
         run: |
+          # The timer can continue a commit from before --model existed, so only claude passes it.
+          # Claude's answers get their own name, so the timer never mistakes them for Gemini's.
+          options=()
+          name=bird
+          if [ "$MODEL" = claude ]; then options+=(--model claude); name=bird-claude; fi
+          if [ "${PER_MINUTE:-0}" != 0 ]; then options+=(--per-minute "$PER_MINUTE"); fi
           code=0
-          python -m evaluation.bird.run --questions "$QUESTIONS" --per-minute "$PER_MINUTE" \
+          python -m evaluation.bird.run --questions "$QUESTIONS" "${options[@]}" \
             --max-minutes 315 --report report.md || code=$?
           if [ -f report.md ]; then cat report.md >> "$GITHUB_STEP_SUMMARY"; fi
           case $code in
-            0) echo "artifact=bird-results" >> "$GITHUB_OUTPUT" ;;
-            3) echo "artifact=bird-unfinished" >> "$GITHUB_OUTPUT" ;;
-            *) echo "artifact=bird-results" >> "$GITHUB_OUTPUT"; exit "$code" ;;
+            0) echo "artifact=$name-results" >> "$GITHUB_OUTPUT" ;;
+            3) echo "artifact=$name-unfinished" >> "$GITHUB_OUTPUT" ;;
+            *) echo "artifact=$name-results" >> "$GITHUB_OUTPUT"; exit "$code" ;;
           esac
       - name: Save the answers
         if: always() && steps.ask.outputs.artifact != ''

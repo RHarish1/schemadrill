@@ -186,7 +186,7 @@ within Gemini's limits.
 
 ### Why is an outage not a wrong answer?
 
-If Gemini is busy, that says nothing about the SQL. [`PacedGemini`](../evaluation/bird/run.py) waits and asks again, and there's
+If Gemini is busy, that says nothing about the SQL. [`PacedModel`](../evaluation/bird/run.py) waits and asks again, and there's
 no score until every question has an answer. So a run can take until the next day.
 
 ## Running it

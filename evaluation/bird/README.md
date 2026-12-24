@@ -22,6 +22,16 @@ report appears on the run's page, and the answers are saved as an artifact for 9
 - The timer only looks at the newest run. Starting another run gives up on an unfinished one.
 - It never runs on a push.
 
+### With Claude Haiku instead of Gemini
+
+Choose `claude` as the model. It needs an `ANTHROPIC_API_KEY` secret. The tables, the SQL guard, the
+second try and the scoring stay the same, so the difference between the two scores is the model. Only
+the benchmark can use Claude: [`ClaudeHaiku`](claude.py) isn't part of the site.
+
+- It asks up to 60 times a minute, and the report says what the run cost.
+- Its answers are saved under their own name, and it can run next to a Gemini run.
+- The timer doesn't continue it. If it stops, start it again.
+
 ## Run it yourself
 
 You need Docker, port 5432, and Python with `requirements.txt` installed.
@@ -31,12 +41,13 @@ evaluation/bird/load.sh
 export DATABASE_URL=postgresql://schemadrill_readonly:schemadrill@localhost:5432/bird_benchmark
 python -m evaluation.bird.run --check          # BIRD's own answers must score 100%. No Gemini.
 python -m evaluation.bird.run --questions 20   # Needs GEMINI_API_KEY
+python -m evaluation.bird.run --questions 20 --model claude --output claude.jsonl   # ANTHROPIC_API_KEY
 ```
 
 `load.sh` creates its own `bird_benchmark` database and replaces only that one. Results go to
 `benchmark-results/bird/results.jsonl`. Run the same command again to continue. The exit code is 0
-when every question has an answer, 3 when some are still open, and 4 when Gemini refused the key or
-the model.
+when every question has an answer, 3 when some are still open, and 4 when the key or the model was
+refused.
 
 ## How it's scored
 
@@ -44,7 +55,7 @@ the model.
 | --- | --- |
 | Correct | Both queries return the same set of rows. Row order and repeated rows don't matter, column order does. This is BIRD's own execution accuracy (EX) |
 | Wrong | A different result, an SQL error, no usable SQL, or more than 30 seconds in the database |
-| Not scored | Gemini was busy, over its limit or unreachable. The question is asked again. There is no accuracy until every question has an answer |
+| Not scored | The model was busy, over its limit or unreachable. The question is asked again. There is no accuracy until every question has an answer |
 | Hints | BIRD's hint is put in front of the question, as in BIRD's own prompt |
 | Tries | 2 per question, the site's default. `as_on_the_site()` in `run.py` takes this, `top_k` and foreign-key expansion from `QueryRequest`, so the benchmark follows the site |
 | Without self-correction | The same run, counting only answers that worked on the first try. The first try is identical either way, so a second run would only add luck |

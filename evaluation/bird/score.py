@@ -87,13 +87,13 @@ def report(header: dict[str, Any], records: list[dict[str, Any]]) -> str:
         lines += [
             "| | Execution accuracy | 95% range |",
             "|---|---|---|",
-            f"| **With self-correction** (what users get) | {_score(len(correct), total)} |",
+            f"| **With self-correction** (the site's setting) | {_score(len(correct), total)} |",
             f"| Without self-correction | {_score(first_try, total)} |",
             f"| Rescued by self-correction | {_score(rescued, total)} |",
             "",
             f"{retried} questions needed more than one try. "
             f"A question took {statistics.median(seconds):.1f} s (median), "
-            f"and the slowest 5% took {slowest:.1f} s or more. Waiting for Gemini's limits "
+            f"and the slowest 5% took {slowest:.1f} s or more. Waiting for the model's limits "
             "is left out.",
         ]
         causes = Counter(record["cause"] for record in records if not record["correct"])

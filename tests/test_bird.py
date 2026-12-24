@@ -5,9 +5,10 @@ import psycopg
 import pytest
 
 from app.config import Settings
-from app.models import QueryRequest, QueryResult
+from app.models import QueryRequest, QueryResult, SqlResponse
 from app.services.models import ModelPlan
 from app.services.query import _pipeline_settings
+from evaluation.bird import claude
 from evaluation.bird import run as bird
 from evaluation.bird.loader import BirdQuestion, load_questions, pick
 from evaluation.bird.score import confidence_range, fingerprint, report, same_result
@@ -134,7 +135,7 @@ def test_the_report_separates_first_tries_from_rescued_answers():
         record(4, correct=False, cause="table_not_found"),
     ]
     text = report(header(4), records)
-    assert "| **With self-correction** (what users get) | **50.0%** (2 of 4)" in text
+    assert "| **With self-correction** (the site's setting) | **50.0%** (2 of 4)" in text
     assert "| Without self-correction | **25.0%** (1 of 4)" in text
     assert "| Rescued by self-correction | **25.0%** (1 of 4)" in text
     assert "2 questions needed more than one try" in text
@@ -173,7 +174,7 @@ OUT_OF_DAILY_QUOTA = ProviderError(429, "quotaId: GenerateRequestsPerDayPerProje
 
 
 def paced(*outcomes, clock=None, per_minute=6, stop_at=float("inf"), takes=2):
-    """A PacedGemini whose requests take `takes` seconds and end as listed, then succeed."""
+    """A PacedModel whose requests take `takes` seconds and end as listed, then succeed."""
     clock = clock or Clock()
     asked_at = []
     remaining = list(outcomes)
@@ -186,7 +187,7 @@ def paced(*outcomes, clock=None, per_minute=6, stop_at=float("inf"), takes=2):
             raise outcome
         return outcome or {"sql": "SELECT 1"}
 
-    gemini = bird.PacedGemini(ask, per_minute, stop_at, clock=clock, sleep=clock.sleep)
+    gemini = bird.PacedModel(ask, per_minute, stop_at, clock=clock, sleep=clock.sleep)
     return gemini, asked_at
 
 
@@ -244,13 +245,13 @@ def test_no_wait_goes_past_the_end_of_the_sitting():
 @pytest.mark.parametrize(
     ("error", "raised"),
     [
-        (ProviderError(503), bird.GeminiBusy),
-        (httpx.ReadTimeout("slow"), bird.GeminiBusy),
-        (ConnectionResetError(), bird.GeminiBusy),
+        (ProviderError(503), bird.ModelBusy),
+        (httpx.ReadTimeout("slow"), bird.ModelBusy),
+        (ConnectionResetError(), bird.ModelBusy),
         (ProviderError(429), bird.OutOfQuota),
-        (ProviderError(400, "API key not valid"), bird.GeminiRefused),
-        (ProviderError(403), bird.GeminiRefused),
-        (ProviderError(404, "no such model"), bird.GeminiRefused),
+        (ProviderError(400, "API key not valid"), bird.ModelRefused),
+        (ProviderError(403), bird.ModelRefused),
+        (ProviderError(404, "no such model"), bird.ModelRefused),
         (ValueError("not a function call"), bird.UnusableAnswer),
     ],
 )
@@ -466,3 +467,102 @@ def test_the_check_reports_a_missing_table(gold):
 def test_every_question_has_an_expected_result():
     expected = json.loads(bird.EXPECTED_PATH.read_text())
     assert list(expected) == [str(number) for number in range(500)]
+
+
+# Claude Haiku in Gemini's place
+
+MESSAGES = [{"role": "system", "content": "Write SQL."}, {"role": "user", "content": "How many?"}]
+
+
+def haiku(*responses):
+    """A ClaudeHaiku with a stand-in for Claude's server, and the requests it received."""
+    requests = []
+    remaining = list(responses)
+
+    def reply(request):
+        requests.append(request)
+        return remaining.pop(0) if remaining else claude_says('{"sql": "SELECT 1"}')
+
+    return claude.ClaudeHaiku("test-key", httpx.MockTransport(reply)), requests
+
+
+def claude_says(text, stop_reason="end_turn"):
+    body = {
+        "stop_reason": stop_reason,
+        "content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": text}],
+        "usage": {"input_tokens": 1_000_000, "output_tokens": 200_000},
+    }
+    return httpx.Response(200, json=body)
+
+
+def claude_refuses(status, message, **headers):
+    return httpx.Response(status, json={"error": {"message": message}}, headers=headers)
+
+
+def paced_haiku(*responses):
+    ask, requests = haiku(*responses)
+    clock = Clock()
+    return bird.PacedModel(ask, 60, clock=clock, sleep=clock.sleep), requests, clock
+
+
+def test_claude_gets_the_same_prompt_and_its_thinking_is_skipped():
+    ask, requests = haiku(claude_says('{"sql": "SELECT 2", "intent": "read", "message": null}'))
+    assert ask(MESSAGES).sql == "SELECT 2"
+    sent = json.loads(requests[0].content)
+    assert requests[0].headers["x-api-key"] == "test-key"
+    assert (sent["model"], sent["system"]) == ("claude-haiku-5-5", "Write SQL.")
+    assert sent["messages"] == [{"role": "user", "content": "How many?"}]
+
+
+def test_claude_is_asked_for_exactly_the_fields_the_app_reads():
+    schema = SqlResponse.model_json_schema()["properties"]
+    assert list(claude.ANSWER_SCHEMA["properties"]) == claude.ANSWER_SCHEMA["required"]
+    assert set(claude.ANSWER_SCHEMA["properties"]) == set(schema)
+    assert claude.ANSWER_SCHEMA["properties"]["intent"]["enum"] == schema["intent"]["enum"]
+
+
+def test_the_cost_adds_up_over_a_sitting():
+    ask, _ = haiku()
+    ask(MESSAGES)
+    ask(MESSAGES)
+    assert "2,000,000 input and 400,000 output tokens, about $0.40" in ask.cost()
+
+
+def test_a_busy_claude_is_waited_for_as_long_as_it_asks():
+    model, requests, clock = paced_haiku(
+        claude_refuses(429, "rate limit", **{"retry-after": "7"}), claude_refuses(529, "overloaded")
+    )
+    assert model(MESSAGES).sql == "SELECT 1"
+    assert (len(requests), clock.now) == (3, 7 + 120)
+
+
+@pytest.mark.parametrize(
+    ("response", "raised", "message"),
+    [
+        (claude_refuses(401, "invalid x-api-key"), bird.ModelRefused, "401: invalid x-api-key"),
+        (claude_refuses(400, "credit balance"), bird.ModelRefused, "400: credit balance"),
+        (claude_says('{"sql": "SEL', "max_tokens"), bird.UnusableAnswer, "StoppedEarly"),
+        (claude_says("", "refusal"), bird.UnusableAnswer, "StoppedEarly"),
+        (claude_says("no JSON"), bird.UnusableAnswer, "ValidationError"),
+    ],
+)
+def test_what_claude_cannot_answer_is_treated_as_what_it_is(response, raised, message):
+    model, requests, _ = paced_haiku(response)
+    with pytest.raises(raised, match=message):
+        model(MESSAGES)
+    assert len(requests) == 1
+
+
+def test_an_error_page_from_something_in_between_is_a_busy_claude():
+    model, requests, _ = paced_haiku(*[httpx.Response(502, text="<html>")] * 5)
+    with pytest.raises(bird.ModelBusy):
+        model(MESSAGES)
+    assert len(requests) == 5
+
+
+def test_claude_needs_its_own_key(monkeypatch, capsys):
+    monkeypatch.setattr("sys.argv", ["run", "--model", "claude"])
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    with pytest.raises(SystemExit):
+        bird.main()
+    assert "needs ANTHROPIC_API_KEY" in capsys.readouterr().err
