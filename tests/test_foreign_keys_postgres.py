@@ -120,7 +120,7 @@ def test_reading_many_tables_takes_as_many_queries_as_reading_one():
         finally:
             connection.rollback()
 
-    assert one.queries == many.queries == 3
+    assert one.queries == many.queries == 5
     assert list(ddls) == names
     assert ddls["t7"] == single["t7"]
     assert all(f"{name}_value text" in ddls[name] for name in names)

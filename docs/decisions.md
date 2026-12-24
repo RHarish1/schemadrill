@@ -52,6 +52,16 @@ tables out saved almost nothing, and a needed one was missing for 76 of the 500 
 What it costs: 20,000 is a guess, not a measurement. Above it, the search can still miss a table, and a second try doesn't help,
 because [`build_pipeline_stages()`](../app/pipeline.py) searches once per question.
 
+### Why doesn't the model see any of the data?
+
+Because it isn't mine to send. The model gets the question and the table definitions, and nothing from the rows.
+[`table_ddls()`](../app/schema.py) reads Postgres's catalog. If a column is an enum or has a `CHECK` rule, the allowed values are
+part of the definition, so the model sees those.
+
+It costs right answers. If a status is plain text, the model has to guess whether it says `shipped` or `Shipped`. In the BIRD answers
+I've sorted, 44 of the 161 that returned the wrong rows filtered on a value the column doesn't have, or found nothing. Example values
+would help there. The demo data and BIRD follow the same rule, so no score here comes from help that your database wouldn't get.
+
 ### Why can the model say "that's off-topic"?
 
 Because without another way out, it makes something up. Asked something like "who are you?", it wrote `SELECT 'I am an AI...'`. Now

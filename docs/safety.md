@@ -39,12 +39,13 @@ What is kept where, and for how long, is in the [Neon guide](wiki/connect-neon.m
 
 **What Gemini sees**
 
-- Your question and your table definitions: all of them for a small database, the closest ones for a big one. No rows.
+- Your question and your table definitions: all of them for a small database, the closest ones for a big one. No rows. If a
+  definition lists the values a column allows, as an enum or a `CHECK` rule, that list is part of it.
 - When a query fails, that query and the reason, for the second try. If Postgres can't plan it, the reason is its message, which can
   quote a value from the query. If it fails while running, the message could quote a value from your rows, so
   [`build_pipeline_stages()`](../app/pipeline.py) only passes on the type of error.
-- Table and column names reach the model as they are, so they could contain instructions. The guard and the database role are
-  what limit the damage, not the prompt.
+- Names and rules from your definitions reach the model as they are, so they could contain instructions. The guard and
+  the database role are what limit the damage, not the prompt.
 
 **The read-only check**
 

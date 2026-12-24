@@ -27,7 +27,7 @@ own database.
 
 ## What gets embedded
 
-`table_ddls()` in `app/schema.py` builds the text for all of a schema's tables in three queries, however
+`table_ddls()` in `app/schema.py` builds the text for all of a schema's tables in five queries, however
 many tables there are. Example for the Chinook `track` table:
 
 ```sql
@@ -43,9 +43,23 @@ CREATE TABLE chinook.track (
 
 | Included | Not included |
 | --- | --- |
-| Schema and table name | Primary keys, unique and check constraints |
+| Schema and table name | Primary keys and unique constraints |
 | Column names, types and `NOT NULL`, in column order | Defaults, precision and scale, column comments |
-| Foreign keys, including multi-column keys | Indexes, row counts, sample values |
+| Foreign keys, including multi-column keys | Indexes, row counts |
+| `CHECK` rules, and the values of an enum type | Anything from the rows |
+
+If the definition says which values a column allows, the model sees them:
+
+```sql
+CREATE TABLE shop.shipment (
+  status shop.ship_status NOT NULL,
+  kind text,
+  CHECK (kind = ANY (ARRAY['air'::text, 'sea'::text]))
+);
+CREATE TYPE shop.ship_status AS ENUM ('pending', 'delivered', 'cancelled');
+```
+
+A rule or list longer than 1,000 characters is left out, and so is a rule about a column the role can't read.
 
 Foreign keys come from `pg_catalog.pg_constraint`, because `information_schema` hides them from
 roles that only have `SELECT`. A foreign key is left out when the role can't read the referenced
