@@ -31,12 +31,12 @@
     },
     {
         "db": "chinook",
-        "question": "List the albums whose titles begin with the letter B.",
+        "question": "List the IDs and titles of the albums whose titles begin with the letter B.",
         "gold_sql": "SELECT album_id, title FROM chinook.album WHERE title LIKE 'B%' ORDER BY album_id;"
     },
     {
         "db": "chinook",
-        "question": "List tracks longer than five minutes, longest first.",
+        "question": "List the ID, name and length in milliseconds of tracks longer than five minutes, longest first.",
         "gold_sql": "SELECT track_id, name, milliseconds FROM chinook.track WHERE milliseconds > 300000 ORDER BY milliseconds DESC, track_id;"
     },
     {
@@ -51,7 +51,7 @@
     },
     {
         "db": "chinook",
-        "question": "List the artists whose names start with A.",
+        "question": "List the IDs and names of the artists whose names start with A.",
         "gold_sql": "SELECT artist_id, name FROM chinook.artist WHERE name LIKE 'A%' ORDER BY name, artist_id;"
     },
     {
@@ -91,7 +91,7 @@
     },
     {
         "db": "chinook",
-        "question": "List artists and albums for tracks longer than five minutes.",
+        "question": "List the artist name, album title and track name for each track longer than five minutes.",
         "gold_sql": "SELECT artist.name, album.title, track.name AS track_name FROM chinook.artist AS artist JOIN chinook.album AS album ON album.artist_id = artist.artist_id JOIN chinook.track AS track ON track.album_id = album.album_id WHERE track.milliseconds > 300000 ORDER BY track.milliseconds DESC, track.track_id;"
     },
     {

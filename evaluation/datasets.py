@@ -346,7 +346,7 @@ DATASETS = {
             _question(
                 "complex_synthetic",
                 1,
-                "List users in tenant 1 account 10.",
+                "List the names of users in tenant 1 account 10.",
                 "SELECT u.name FROM complex_synthetic.users u JOIN complex_synthetic.memberships m ON m.tenant_id=u.tenant_id AND m.user_id=u.user_id WHERE m.tenant_id=1 AND m.account_id=10 ORDER BY u.user_id;",
                 "easy",
                 "Requires tenant-preserving composite join.",
@@ -378,7 +378,7 @@ DATASETS = {
             _question(
                 "complex_synthetic",
                 5,
-                "List events without a project.",
+                "List the IDs of events without a project.",
                 "SELECT event_id FROM complex_synthetic.events WHERE project_id IS NULL ORDER BY event_id;",
                 "easy",
                 "Tests nullable multi-hop relationship.",
