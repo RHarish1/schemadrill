@@ -20,6 +20,11 @@ _QUERY_RELEVANCE_RULES = """Query relevance & clarity balance:
   filters from nonsensical fragments. Put a concise 1-sentence message asking what they want to
   look up from the available tables."""
 
+_COUNTING_RULE = """A join repeats a row once for every match. When the question is about things
+such as customers, products or districts, count, sum or average each one once: use
+COUNT(DISTINCT ...), or reduce to one row per thing before aggregating. If it asks for an average of
+totals, work out the total per thing first."""
+
 SYSTEM_PROMPT = f"""You are an expert PostgreSQL SQL generator.
 Use only the tables and columns present in the supplied schema context.
 Return a response through the required response schema. For valid questions, return exactly one
@@ -27,6 +32,7 @@ SQL query with intent="read". Use leniency in matching case,
 names, regions, and "all" unless the user explicitly says otherwise. For example, if the
 user asks you to search "West", search "west" as well.
 Target dialect: PostgreSQL. Generate a read-only query.
+{_COUNTING_RULE}
 {_QUERY_RELEVANCE_RULES}
 """
 
@@ -40,6 +46,7 @@ cannot be answered from the schema.
 Never mix read (SELECT) and change statements in one response.
 For read queries, use leniency in matching case, names, regions, and "all" unless the user
 explicitly says otherwise.
+{_COUNTING_RULE}
 {_QUERY_RELEVANCE_RULES}
 """
 

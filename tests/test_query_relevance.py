@@ -124,6 +124,7 @@ def test_pure_punctuation_short_circuits_before_llm():
 
 def test_prompts_balance_permissiveness_and_relevance():
     for prompt in (SYSTEM_PROMPT, USER_DB_SYSTEM_PROMPT):
+        assert "A join repeats a row once for every match." in prompt
         assert "Be permissive with short, casual, or broad database questions" in prompt
         assert 'intent="irrelevant"' in prompt
         assert 'intent="needs_detail"' in prompt

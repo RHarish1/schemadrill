@@ -47,6 +47,7 @@ What was added, and the bugs worth remembering, oldest first.
 | 12-23 | **Job queue in Postgres**: connecting answers right away, and a worker prepares the tables | `e82515f`, `5043f68`, `a5fea8f` |
 | 12-23 | Connecting is safe to repeat, with an `Idempotency-Key` | `5e3cd30` |
 | 12-23 | **BIRD benchmark**: 500 public questions, run on GitHub | `7d0ceb9`, `84bcd97` |
+| 12-24 | A second try when a query fails on a value in the data | `4b88290` |
 
 ## Bugs solved
 
@@ -90,3 +91,4 @@ What was added, and the bugs worth remembering, oldest first.
 | Frontend | The dialog replaced the real reason for a rejected login with a general message | Pass the message on | `7d09165` |
 | Security | A piece of a mistyped password could reach the logs | Log only a code, and clean every log line | `8ab5325` |
 | Connections | Deleting a connection with an invalid ID gave a `500` | Check the ID first, answer `404` | `9acf568` |
+| Retrieval | With 6 tables per question, a needed one was missing for 76 of BIRD's 500 | Show a small database whole | `03edd0c` |
