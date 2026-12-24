@@ -46,6 +46,22 @@ table (`--matrix --repetitions 3`).
 These two use `TOP_K` and `MAX_RETRIES` from the environment, which gives 3 tries by default. The small benchmark and BIRD use the
 site's own settings.
 
+## Small benchmark
+
+**34 of 41**, on 24 December 2026, with `gemini-3.1-flash-lite` and commit `ce66161`. One run, with the site's settings. No
+question needed a second try.
+
+| Database | Tables | Right |
+| --- | --- | --- |
+| Chinook | 3 | 19 of 23 |
+| E-commerce | 6 | 5 of 6 |
+| Organization | 4 | 6 of 6 |
+| Complex synthetic | 6 | 4 of 6 |
+
+6 of the 7 misses found the right rows but returned other columns than the reference. Some of that is the questions' fault:
+"List the artists whose names start with A" expects the artist's ID too, and doesn't say so. The seventh is a real mistake. It
+counted an order as shipped because it had a shipment, though the shipment had no date yet.
+
 ## Old results
 
 These are from earlier versions, with `gemini-3.1-flash-lite`. The prompts have changed since, so they don't describe the code as
