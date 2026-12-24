@@ -30,6 +30,7 @@ _PUBLIC_RETRY_LABELS: dict[str, str] = {
     "parse_error": "SQL syntax validation",
     "sql_guard": "SQL security policy",
     "dry_run_error": "Database dry-run validation",
+    "execution_error": "Query execution",
     "row_cap": "Result row limit exceeded",
     "rate_limit": "Provider rate limit",
     "unavailable": "Provider unavailable",

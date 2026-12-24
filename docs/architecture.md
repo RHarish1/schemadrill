@@ -68,8 +68,8 @@ sequenceDiagram
         G-->>P: SqlResponse (Instructor-validated)
         P->>S: parse, SELECT-only, table scope, function denylist, LIMIT
         P->>D: EXPLAIN (dry run)
+        P->>D: execute in a read-only transaction, fetch max_rows+1
     end
-    P->>D: execute in a read-only transaction, fetch max_rows+1
     P-->>A: QueryResult
     A-->>B: SQL + rows + execution trace
 ```

@@ -37,7 +37,8 @@ a [`RetryState`](../app/models.py) and returns it.
 | The question is off-topic or unclear | Ends with a hint. A question with fewer than two letters or digits never reaches Gemini |
 | You asked to change data on a demo | Ends. There's nothing to change |
 | You asked to change data on your own database | You get a script. It's checked, but not planned or run |
-| Postgres fails while running it, or takes too long | Ends |
+| It fails on a value in the data, such as a division by zero | Back to Generate. For your own database, Gemini only gets the type of error |
+| It takes too long, or the connection is lost | Ends |
 | Gemini is busy | [`call_with_provider_retry_sync()`](../app/reliability.py) waits and asks again, then tries your fallback model if you chose one |
 
 **6. The answer.** [`build_public_execution_trace()`](../app/trace.py) decides what "Show details" may show. It works from a list of

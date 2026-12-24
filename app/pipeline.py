@@ -585,6 +585,8 @@ def build_pipeline_stages(
                     "The database query took too long to execute.", code="user_db_timeout"
                 ) from error
             if is_user_db:
+                # Postgres can quote a value from a row in its message. Gemini only gets the type.
+                model_detail = f"{type(error).__name__} (SQLSTATE {sqlstate})"
                 logger.warning(
                     "pipeline_execution_failed request_id=%s db=%s attempt=%d "
                     "error_type=%s sqlstate=%s",
@@ -597,6 +599,7 @@ def build_pipeline_stages(
                 user_message = "Query execution failed."
             else:
                 detail = sanitize_log_detail(str(error)) or type(error).__name__
+                model_detail = detail
                 logger.warning(
                     "pipeline_execution_failed request_id=%s db=%s attempt=%d "
                     "error_type=%s detail=%r",
@@ -619,6 +622,11 @@ def build_pipeline_stages(
                     duration_ms=exec_ms,
                     details={"summary": user_message},
                 )
+            # Another query can fix a bad cast or a division by zero, but not a lost connection.
+            if isinstance(error, (psycopg.DataError, psycopg.ProgrammingError)):
+                raise _RetryStage(
+                    "execution_error", user_message, model_detail=model_detail
+                ) from error
             raise _TerminalStage(user_message) from error
 
         exec_ms = (time.perf_counter() - started) * 1000

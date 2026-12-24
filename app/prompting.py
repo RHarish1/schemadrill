@@ -110,6 +110,11 @@ def feedback(kind: str, detail: str) -> dict[str, str]:
             "The SQL parsed but failed PostgreSQL EXPLAIN validation. Correct the table, column, "
             "or SQL error and return only SQL. Database detail: {detail}"
         ),
+        "execution_error": (
+            "The SQL is valid but failed while running, because of a value in the data. For "
+            "example, a text column holds something that isn't a number, or a division is by zero. "
+            "Handle such rows and return only SQL. Database detail: {detail}"
+        ),
         "row_cap": (
             "The query returned too many rows. Add a suitable LIMIT of at most the requested cap "
             "and return only SQL. Detail: {detail}"

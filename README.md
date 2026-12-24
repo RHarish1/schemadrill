@@ -46,6 +46,7 @@ flowchart LR
     X --> A([SQL and rows])
     C -- "refused: try once more" --> G
     E -- "error: try once more" --> G
+    X -- "bad value: try once more" --> G
 ```
 
 The [code tour](docs/code-tour.md) follows a question, and then a new connection, from function to function.

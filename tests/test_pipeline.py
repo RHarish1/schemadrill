@@ -2,6 +2,7 @@ from contextlib import contextmanager
 
 import pytest
 from psycopg import Error as PsycopgError
+from psycopg.errors import DivisionByZero
 
 from app.models import DDLBlock, RowCapExceeded, SqlResponse
 from app.pipeline import run_pipeline
@@ -182,6 +183,34 @@ def test_row_cap_gets_one_regeneration_and_checks_before_execute(monkeypatch):
     assert result.attempts == 2
     assert checks == ["SELECT 1 LIMIT 1000", "SELECT 1 LIMIT 1"]
     assert executions == ["SELECT 1 LIMIT 1000", "SELECT 1 LIMIT 1"]
+
+
+def test_a_value_that_breaks_the_query_gets_another_try(monkeypatch):
+    generated = iter([SqlResponse(sql="SELECT 1"), SqlResponse(sql="SELECT 2")])
+    outcomes = iter([DivisionByZero("division by zero"), FakeDataFrame()])
+    prompts = []
+
+    def execute(connection, sql, max_rows):
+        outcome = next(outcomes)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr("app.pipeline.readonly_connection", lambda: _connection())
+    monkeypatch.setattr("app.pipeline.execute", execute)
+
+    result = run_pipeline(
+        "question",
+        "chinook",
+        settings=_settings(),
+        retrieve=_retrieve,
+        generate_sql=lambda messages, **_: prompts.append(messages) or next(generated),
+    )
+
+    assert (result.status, result.attempts) == ("success", 2)
+    assert result.execution_trace.retry_reasons == ["Query execution"]
+    assert "failed while running" in prompts[1][1]["content"]
+    assert "Database detail: division by zero" in prompts[1][1]["content"]
 
 
 def test_real_execution_error_does_not_regenerate(monkeypatch):

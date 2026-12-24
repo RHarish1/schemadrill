@@ -513,6 +513,52 @@ def test_user_db_undefined_table_adds_stale_hint(monkeypatch, caplog):
     assert "secretpw" not in caplog.text
 
 
+def test_a_value_from_a_users_row_never_reaches_the_model(monkeypatch, caplog):
+    host = "ep-cool-123.us-east-2.aws.neon.tech"
+    monkeypatch.setattr(
+        "app.pipeline.parse_and_validate_db_url",
+        lambda *args, **kwargs: ParsedConnectionInfo(
+            host, 5432, "neondb", "schemadrill_reader", "secretpw", "1.2.3.4", False
+        ),
+    )
+    connection = MagicMock()
+    connection.__enter__.return_value = connection
+    connection.__exit__.return_value = False
+    monkeypatch.setattr("app.pipeline.connect_user_db", lambda *args, **kwargs: connection)
+    monkeypatch.setattr("app.pipeline.dry_run", lambda conn, sql: None)
+
+    def execute(*args, **kwargs):
+        raise psycopg.errors.InvalidTextRepresentation(
+            'invalid input syntax for type integer: "Jane Doe"'
+        )
+
+    monkeypatch.setattr("app.pipeline.execute", execute)
+    prompts = []
+
+    with caplog.at_level("INFO"):
+        result = run_pipeline(
+            "Sum the ages",
+            "public",
+            settings=Settings(_env_file=None, preload_embedding_model=False, max_retries=2),
+            retrieve=lambda q, d, k: [
+                DDLBlock(
+                    schema_name="public",
+                    table_name="people",
+                    ddl_text="CREATE TABLE public.people (age text);",
+                )
+            ],
+            generate_sql=lambda messages, **_: prompts.append(messages)
+            or SqlResponse(sql="SELECT sum(age::int) FROM public.people"),
+            user_id="user-1",
+            connection_summary=_sample_conn_summary(),
+            raw_db_url=SecretStr(f"postgresql://schemadrill_reader:secretpw@{host}/neondb"),
+        )
+
+    assert (result.status, result.reason) == ("failed", "Query execution failed.")
+    assert "InvalidTextRepresentation (SQLSTATE 22P02)" in prompts[1][1]["content"]
+    assert "Jane Doe" not in str(prompts) + result.model_dump_json() + caplog.text
+
+
 # ---------------------------------------------------------------------------
 # 3. Context-Specific SQL Guard Policy
 # ---------------------------------------------------------------------------
