@@ -4,9 +4,10 @@ Only what isn't done. What is done is in the [changelog](changelog.md).
 
 ## Now: better answers
 
-1. **Get a real starting score.** The [BIRD run](../evaluation/bird/README.md) is ready. The score is pending.
-2. **Sort the wrong answers by cause,** to see what to fix first.
-3. **Then a tougher benchmark,** and improve on that.
+The starting score on [BIRD](../evaluation/bird/README.md) is 30.4%.
+
+1. **Sort the wrong answers by cause,** to see what to fix first.
+2. **Then a tougher benchmark,** and improve on that.
 
 ## Now: how much can it take?
 

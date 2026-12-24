@@ -170,8 +170,11 @@ Chinook were a missing ID column.
 
 ### Does self-correction help?
 
-I can't say yet. In an early run it went from 7 right answers to 14, out of 23. In a later run with better prompts, it was 19
-either way. The BIRD run counts how many answers a second try rescues.
+A little. On [BIRD](../evaluation/bird/README.md), a second try rescued 13 of 500 questions: 27.8% right without it, 30.4% with
+it. It only starts when something fails, and nearly all wrong answers run fine and return the wrong rows.
+
+On the 23 Chinook questions, an early run went from 7 right answers to 14. In a later run with better prompts, it was 19 either
+way.
 
 ### And adding tables that are linked by a foreign key?
 
@@ -232,8 +235,8 @@ no such limit.
 
 ### What would I change first?
 
-1. **Find out why wrong answers are wrong.** The BIRD score is pending. Once it's there, I'll sort the misses by cause before I
-   change anything.
+1. **Find out why wrong answers are wrong.** The first BIRD score is 30.4%, and almost every miss ran without an error. I'm sorting
+   them by cause, so I fix the biggest one first.
 2. **Find out what it can handle.** I know how it behaves when a server dies. I don't know how many questions per second it
    answers.
 3. **Create tables before the app starts.** [`ensure_tenant_schema()`](../app/tenant.py) creates them when they're first needed,

@@ -55,13 +55,16 @@ The [code tour](docs/code-tour.md) follows a question, and then a new connection
 
 | Test | Score |
 | --- | --- |
-| [BIRD Mini-Dev](evaluation/bird/README.md): 500 public questions, 11 databases | Pending |
+| [BIRD Mini-Dev](evaluation/bird/README.md): 500 public questions, 11 databases | 30.4% (152 right) |
 | Chinook: 23 questions, one small database | 19 of 23, with older prompts |
 
 An answer counts as right when its rows match the reference answer's rows. SQL that merely runs doesn't count.
 
-The BIRD run will show what to fix first. One thing is fixed already: the app used to show the model only 6 tables per question,
-which left out a needed one for 76 of the 500. Small databases are now shown whole.
+30.4% is my starting score, and it's low. Of the 348 wrong answers, 346 ran without an error and returned the wrong rows. So the
+next step isn't catching more errors. It's telling the model more about the data.
+
+One thing is fixed already: the app used to show the model only 6 tables per question, which left out a needed one for 76 of the
+500. Small databases are now shown whole.
 
 Every deploy also has to answer [5 Chinook questions](evaluation/chinook/cases.json) through the real Gemini and get them all
 right. That catches a broken deploy. It says little about accuracy.

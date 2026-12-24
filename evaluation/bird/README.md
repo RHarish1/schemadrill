@@ -3,7 +3,15 @@
 [BIRD](https://bird-bench.github.io/) is a public text-to-SQL benchmark. This folder measures
 SchemaDrill on its Mini-Dev edition for PostgreSQL: 500 questions about 11 databases with 75 tables.
 
-**Score: pending.** No full run has finished yet.
+**Score: 30.4%.** The first full run, on 24 December 2026, with `gemini-3.1-flash-lite` and commit `0ddd313`:
+
+| | Right | Accuracy | 95% range |
+| --- | --- | --- | --- |
+| With self-correction, as on the site | 152 of 500 | 30.4% | 26.5% to 34.6% |
+| Without it | 139 of 500 | 27.8% | 24.1% to 31.9% |
+
+Of the 348 wrong answers, 346 ran and returned the wrong rows. The other 2 were refused or failed. BIRD marks 460 of the 500
+questions as challenging.
 
 Questions and databases are by the BIRD team, under
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). They aren't in this repository.
