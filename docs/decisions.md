@@ -165,8 +165,9 @@ There are many right ways to write the same query. [`compare_result_sets()`](../
 SQL and the reference SQL, and compares the rows. My first version counted "it ran without an error" as correct, which made
 wrong answers look right.
 
-It isn't perfect. Two different queries can return the same rows by luck. And it can be too strict: on the small benchmark, 6 of
-the 7 misses had the right rows and other columns than the reference.
+It isn't perfect. Two different queries can return the same rows by luck. And it can be too strict: in the first run of the
+small benchmark, 6 of the 7 misses had the right rows and other columns than the reference. The questions hadn't said which columns
+they wanted, so I reworded them.
 
 ### Does self-correction help?
 

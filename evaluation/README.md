@@ -48,19 +48,22 @@ site's own settings.
 
 ## Small benchmark
 
-**34 of 41**, on 24 December 2026, with `gemini-3.1-flash-lite` and commit `ce66161`. One run, with the site's settings. No
+**40 of 41**, on 24 December 2026, with `gemini-3.1-flash-lite` and commit `0b64fc4`. One run, with the site's settings. No
 question needed a second try.
 
-| Database | Tables | Right |
-| --- | --- | --- |
-| Chinook | 3 | 19 of 23 |
-| E-commerce | 6 | 5 of 6 |
-| Organization | 4 | 6 of 6 |
-| Complex synthetic | 6 | 4 of 6 |
+| Database | Tables | First wording | Now |
+| --- | --- | --- | --- |
+| Chinook | 3 | 19 of 23 | 23 of 23 |
+| E-commerce | 6 | 5 of 6 | 5 of 6 |
+| Organization | 4 | 6 of 6 | 6 of 6 |
+| Complex synthetic | 6 | 4 of 6 | 6 of 6 |
 
-6 of the 7 misses found the right rows but returned other columns than the reference. Some of that is the questions' fault:
-"List the artists whose names start with A" expects the artist's ID too, and doesn't say so. The seventh is a real mistake. It
-counted an order as shipped because it had a shipment, though the shipment had no date yet.
+The app didn't get better between the two columns. The questions got clearer. In the first run, on commit `ce66161`, 6 of the 7
+misses found the right rows but returned other columns than the reference. "List the artists whose names start with A" expected
+the artist's ID too, and didn't say so. I reworded those six and left the reference SQL alone.
+
+The miss that's left is a real mistake. It counts an order as shipped because it has a shipment, though the shipment has no date
+yet.
 
 ## Old results
 

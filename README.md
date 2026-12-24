@@ -55,17 +55,18 @@ The [code tour](docs/code-tour.md) follows a question, and then a new connection
 
 | Test | Score |
 | --- | --- |
-| Chinook, a small music store | 19 of 23 |
+| Chinook, a small music store | 23 of 23 |
 | E-commerce | 5 of 6 |
 | Organization | 6 of 6 |
-| Complex synthetic, where most joins need two columns | 4 of 6 |
+| Complex synthetic, where most joins need two columns | 6 of 6 |
 | [BIRD Mini-Dev](evaluation/bird/README.md): 500 public questions, 11 databases | 30.4% (152 right) |
 
 An answer counts as right when its rows match the reference answer's rows. SQL that merely runs doesn't count.
 
-The first four are [easy, and written for this project](evaluation/README.md#small-benchmark). BIRD is the hard one, and the one
-to judge by. 30.4% is my starting score there, and it's low. Of the 348 wrong answers, 346 ran without an error and returned the
-wrong rows. So the next step isn't catching more errors. It's telling the model more about the data.
+The first four are [easy, and written for this project](evaluation/README.md#small-benchmark). They scored 34 of 41 until I
+reworded six questions that didn't say which columns they wanted. BIRD is the hard one, and the one to judge by. 30.4% is my
+starting score there, and it's low. Of the 348 wrong answers, 346 ran without an error and returned the wrong rows. So the next
+step isn't catching more errors. It's telling the model more about the data.
 
 One thing is fixed already: the app used to show the model only 6 tables per question, which left out a needed one for 76 of the
 500. Small databases are now shown whole.
