@@ -48,7 +48,7 @@ whose password contains an escape such as `%40` breaks the URL.
 | --- | --- | --- | --- |
 | `question` | string | required | Not empty |
 | `db` | string | required | Dataset ID, or the schema name on a user connection. Letters, digits and underscores only, not starting with a digit |
-| `top_k` | integer | 6 | 1 to 10 |
+| `top_k` | integer | 6 | 1 to 10. Has no effect on a small schema, which is [shown whole](ingestion.md#at-query-time) |
 | `fk_expansion` | boolean | `false` | Add tables one foreign key away |
 | `max_retries` | integer | 1 | 0 to 3. Free tier is capped at `FREE_TIER_MAX_RETRIES` |
 | `model` | string | none | BYOK only. Must be available to the key |

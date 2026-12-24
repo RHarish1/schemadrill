@@ -50,16 +50,15 @@ the model.
 | Without self-correction | The same run, counting only answers that worked on the first try. The first try is identical either way, so a second run would only add luck |
 | Smaller samples | Each database keeps its share, and the same questions are picked every time |
 
-Everything goes through the real pipeline with its normal settings, including the table search and
-the SQL guard. BIRD's published model scores aren't directly comparable: they show the model every
-table, with example values.
+Everything goes through the real pipeline with its normal settings, including the SQL guard. BIRD's
+published model scores aren't directly comparable: they show the model example values and a
+description for each column.
 
-## Known limit: the table search
+## What BIRD doesn't test
 
-With the default `top_k=6`, the search finds every table the reference answer uses for 424 of the 500
-questions. The guard refuses tables that weren't found, so about 85% is the most the current settings
-can be expected to score. `formula_1`, with 13 tables, is hit hardest (8 of 55). Measured without
-Gemini, `top_k=10` or one-hop foreign-key expansion would find them for 496.
+The table search. All 11 databases are small enough to be shown whole. The largest definitions take
+6,400 characters, and the limit is 20,000. Before that limit existed, the search picked 6 tables and
+found every needed one for 424 of the 500 questions.
 
 ## Updating to another BIRD release
 

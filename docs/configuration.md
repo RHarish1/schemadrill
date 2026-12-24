@@ -75,7 +75,8 @@ origin).
 | `EMBEDDING_MODEL` | `BAAI/bge-small-en-v1.5` | Must produce 384 dimensions. Re-ingest after changing it |
 | `PRELOAD_EMBEDDING_MODEL` | `true` | Load at startup |
 | `RETRIEVAL_BACKEND` | `pgvector` | Demo retrieval backend; the only one available |
-| `FULL_SCHEMA_RETRIEVAL` | `false` | Send every table instead of vector search |
+| `FULL_SCHEMA_RETRIEVAL` | `false` | Send every table, whatever the size |
+| `FULL_SCHEMA_MAX_CHARS` | 20000 | Send every table if the schema's definitions fit in this many characters. Otherwise, use vector search. 0 always searches |
 | `MAX_RESULT_ROWS` | 1000 | Row cap, and the guard's maximum `LIMIT` |
 
 These are **replaced by the request on `POST /query`**. They only apply to the small evaluation commands. BIRD uses the defaults

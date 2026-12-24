@@ -18,7 +18,7 @@ someone else, and the server can die halfway through a job.
 **The SQL guard** · [`app/sql_guard.py`](app/sql_guard.py)
 
 I treat the model's SQL like input from a stranger. [`guard_sql()`](app/sql_guard.py) parses it and lets through a single
-`SELECT`, only on tables found for this question, with a row limit. It checks the whole syntax tree, so a `DELETE` tucked
+`SELECT`, only on tables the model was shown, with a row limit. It checks the whole syntax tree, so a `DELETE` tucked
 inside a `WITH` is caught too. After that, Postgres runs it in a read-only transaction.
 
 **Other people's databases** · [`app/connections/`](app/connections/)
@@ -38,7 +38,7 @@ is further away, so expect more.</sub>
 
 ```mermaid
 flowchart LR
-    Q([Question]) --> R["Find the 6 closest tables<br/>(pgvector)"]
+    Q([Question]) --> R["Take every table, or the<br/>6 closest in a big database"]
     R --> G["Gemini writes SQL"]
     G --> C["guard_sql()"]
     C --> E["EXPLAIN"]
@@ -59,8 +59,8 @@ The [code tour](docs/code-tour.md) follows a question, and then a new connection
 
 An answer counts as right when its rows match the reference answer's rows. SQL that merely runs doesn't count.
 
-One limit I already know of: the app shows the model 6 tables per question. On BIRD, that leaves out a needed table for 76 of
-the 500. The full BIRD run will show what else to fix, and what to fix first.
+The BIRD run will show what to fix first. One thing is fixed already: the app used to show the model only 6 tables per question,
+which left out a needed one for 76 of the 500. Small databases are now shown whole.
 
 Every deploy also has to answer [5 Chinook questions](evaluation/chinook/cases.json) through the real Gemini and get them all
 right. That catches a broken deploy. It says little about accuracy.

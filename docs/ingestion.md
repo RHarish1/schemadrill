@@ -265,6 +265,9 @@ each hold the lock the other needs.
 
 ## At query time
 
+If the schema's stored definitions fit in `FULL_SCHEMA_MAX_CHARS` (20,000 characters), all of its tables are used and nothing
+is searched. Otherwise:
+
 1. `embed_query()` embeds the question. The vector is not written to either embeddings table.
 2. The nearest `top_k` tables (default 6, API range 1 to 10) are selected by cosine distance:
    - Demo: `schema_embeddings`, filtered by schema.
@@ -274,7 +277,7 @@ each hold the lock the other needs.
 4. Only the retrieved tables are sent to the model and authorized by the SQL guard. A question
    that needs a table outside this set is rejected, and retries don't retrieve again.
 
-`FULL_SCHEMA_RETRIEVAL=true` skips vector search. Demos then read every table definition from the
+`FULL_SCHEMA_RETRIEVAL=true` skips vector search at any size. Demos then read every table definition from the
 live catalog, and user databases use all stored definitions for the schema.
 
 ## Keeping embeddings current

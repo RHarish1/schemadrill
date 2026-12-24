@@ -39,19 +39,18 @@ before.
 What it costs: on a third try, the model has forgotten the first and can repeat its mistake. The site only tries twice unless
 you ask for more, so this rarely matters.
 
-### Why 6 tables, and was that a good idea?
+### How many tables does the model see?
 
-The idea was that a big schema costs a lot to send and distracts the model. So
-[`TenantPgVectorRetrievalProvider`](../app/retrieval.py) picks the 6 tables whose definitions are closest to the question, and
-the guard refuses all others.
+All of them, if the definitions fit in 20,000 characters, or about 5,000 tokens. Above that,
+[`TenantPgVectorRetrievalProvider`](../app/retrieval.py) picks the 6 that are closest to the question. The guard refuses every
+table the model wasn't shown.
 
-On BIRD it's a bad trade. Its largest database has 13 tables, and showing the model every table makes the prompt only about 6%
-longer (estimated from the text's length). So picking 6 saves almost nothing there, and it leaves out a needed table for 76 of
-the 500 questions. With 10 it would be 4. A retry doesn't help either, because [`build_pipeline_stages()`](../app/pipeline.py)
-searches once per question.
+It used to be 6 for everyone, because a big schema costs a lot to send and I expected it to distract the model. BIRD showed that
+was a bad trade for small databases. Its largest has 13 tables, and none of the 11 needs more than 6,400 characters. Leaving
+tables out saved almost nothing, and a needed one was missing for 76 of the 500 questions.
 
-It should pay off on databases with hundreds of tables. For small ones, I should send everything. It's on the
-[roadmap](roadmap.md).
+What it costs: 20,000 is a guess, not a measurement. Above it, the search can still miss a table, and a second try doesn't help,
+because [`build_pipeline_stages()`](../app/pipeline.py) searches once per question.
 
 ### Why can the model say "that's off-topic"?
 
@@ -177,8 +176,7 @@ either way. The BIRD run counts how many answers a second try rescues.
 ### And adding tables that are linked by a foreign key?
 
 I can't say either. It went from 5 to 6 right out of 6 on one small set, and from 7 to 5 out of 23 on another. That's noise. It's
-off unless you switch it on. On BIRD it would find the needed tables for 496 questions instead of 424, so it gets a real test
-there.
+off unless you switch it on. It only matters for databases that are too big to show whole, and BIRD has none.
 
 ### Why BIRD, when Chinook was already there?
 
@@ -236,8 +234,7 @@ no such limit.
 
 1. **Find out why wrong answers are wrong.** The BIRD score is pending. Once it's there, I'll sort the misses by cause before I
    change anything.
-2. **Send small databases whole.** See [why 6 tables](#why-6-tables-and-was-that-a-good-idea).
-3. **Find out what it can handle.** I know how it behaves when a server dies. I don't know how many questions per second it
+2. **Find out what it can handle.** I know how it behaves when a server dies. I don't know how many questions per second it
    answers.
-4. **Create tables before the app starts.** [`ensure_tenant_schema()`](../app/tenant.py) creates them when they're first needed,
+3. **Create tables before the app starts.** [`ensure_tenant_schema()`](../app/tenant.py) creates them when they're first needed,
    so the app has to run as their owner. A migration step would let it run with less.

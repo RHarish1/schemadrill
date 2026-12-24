@@ -62,7 +62,7 @@ sequenceDiagram
     A->>R: free tier: hour, day, global buckets. Own key: per-minute bucket
     A->>A: concurrency semaphores (fast-fail 503)
     A->>P: run_pipeline in a worker thread, with a deadline
-    P->>V: embed question, top-k DDL (+ optional FK hop), once
+    P->>V: every table if small, else embed question, top-k DDL (+ optional FK hop), once
     loop attempts = 1 + max_retries (stateless retry)
         P->>G: system + question + DDL (+ last SQL and feedback)
         G-->>P: SqlResponse (Instructor-validated)

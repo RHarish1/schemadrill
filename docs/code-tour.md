@@ -24,7 +24,7 @@ a [`RetryState`](../app/models.py) and returns it.
 
 | Stage | What it does | Main code |
 | --- | --- | --- |
-| Retrieve | Turns the question into a vector and finds the 6 closest tables. Happens once | [`embed_query()`](../app/embedding.py), [`PgVectorRetrievalProvider`](../app/retrieval.py) or [`TenantPgVectorRetrievalProvider`](../app/retrieval.py) |
+| Retrieve | Takes every table of a small database. In a big one, turns the question into a vector and finds the 6 closest. Happens once | [`embed_query()`](../app/embedding.py), [`PgVectorRetrievalProvider`](../app/retrieval.py) or [`TenantPgVectorRetrievalProvider`](../app/retrieval.py) |
 | Generate | Writes the prompt and asks Gemini for an [`SqlResponse`](../app/models.py) | [`messages_for_retry()`](../app/prompting.py), [`generate()`](../app/llm_client.py), [`GeminiProvider`](../app/providers/gemini.py) |
 | Gate | Checks the SQL, then has Postgres plan it without running it | [`guard_sql()`](../app/sql_guard.py), [`dry_run()`](../app/executor.py) |
 | Execute | Runs it and stops at 1,000 rows | [`execute()`](../app/executor.py) |

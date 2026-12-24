@@ -39,7 +39,7 @@ What is kept where, and for how long, is in the [Neon guide](wiki/connect-neon.m
 
 **What Gemini sees**
 
-- Your question and the definitions of the tables found for it. No rows, with one exception: when a query fails, the error
+- Your question and your table definitions: all of them for a small database, the closest ones for a big one. No rows, with one exception: when a query fails, the error
   message goes back to Gemini for the second try, and Postgres sometimes quotes a value in it.
 - Table and column names reach the model as they are, so they could contain instructions. The guard and the database role are
   what limit the damage, not the prompt.

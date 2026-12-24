@@ -134,6 +134,9 @@ def test_tenant_retrieval_scopes_to_connection_and_user_and_uses_exact_scan(monk
     monkeypatch.setattr("app.retrieval.psycopg.connect", lambda dsn: FakeConn())
 
     settings = Settings(_env_file=None, preload_embedding_model=False)
+    monkeypatch.setattr(
+        TenantPgVectorRetrievalProvider, "_retrieve_small_schema", lambda self, db: []
+    )
     provider = TenantPgVectorRetrievalProvider(
         settings,
         connection_id="11111111-2222-3333-4444-555555555555",
@@ -179,6 +182,9 @@ def test_tenant_retrieval_fk_expansion(monkeypatch):
         TenantPgVectorRetrievalProvider,
         "_retrieve_exact_pgvector",
         lambda self, q, db, k: [fake_full_schema(self, db)[0]],
+    )
+    monkeypatch.setattr(
+        TenantPgVectorRetrievalProvider, "_retrieve_small_schema", lambda self, db: []
     )
     monkeypatch.setattr(TenantPgVectorRetrievalProvider, "_retrieve_full_schema", fake_full_schema)
 

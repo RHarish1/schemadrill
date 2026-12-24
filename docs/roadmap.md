@@ -6,10 +6,7 @@ Only what isn't done. What is done is in the [changelog](changelog.md).
 
 1. **Get a real starting score.** The [BIRD run](../evaluation/bird/README.md) is ready. The score is pending.
 2. **Sort the wrong answers by cause,** to see what to fix first.
-3. **Find the right tables more often.** With 6 tables per question, the search finds all needed ones for 424 of BIRD's 500
-   questions, so about 85% is the ceiling. Showing 10, or adding tables linked by a foreign key, gives 496. Sending small
-   databases whole gives 500.
-4. **Then a tougher benchmark,** and improve on that.
+3. **Then a tougher benchmark,** and improve on that.
 
 ## Now: how much can it take?
 

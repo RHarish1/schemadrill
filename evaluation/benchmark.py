@@ -98,6 +98,8 @@ def _config_settings(base: Settings, config: dict[str, Any]) -> Settings:
         disable_self_correction=bool(config["disable_self_correction"]),
         enable_fk_expansion=bool(config["enable_fk_expansion"]),
         full_schema_retrieval=bool(config.get("full_schema_retrieval", False)),
+        # Otherwise the demo data is small enough to be shown whole in every setup.
+        full_schema_max_chars=0,
     )
     return Settings(**values)
 

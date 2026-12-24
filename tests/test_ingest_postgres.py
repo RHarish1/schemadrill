@@ -24,6 +24,7 @@ from app.connections.jobs import MAX_ATTEMPTS, claim_job, fail_job
 from app.connections.worker import IngestWorker
 from app.main import app
 from app.models import AuthenticatedUser
+from app.retrieval import TenantPgVectorRetrievalProvider
 from app.tenant import provision_user
 
 ADMIN_URL = os.environ.get("TEST_DATABASE_ADMIN_URL")
@@ -193,6 +194,31 @@ def test_another_users_job_is_not_found(account, monkeypatch):
     for job_path in (path, f"/api/ingest-jobs/{uuid4()}", "/api/ingest-jobs/not-a-uuid"):
         response = account.client.get(job_path)
         assert (response.status_code, response.json()["code"]) == (404, "not_found")
+
+
+def test_only_a_schema_that_is_too_long_gets_searched(real_worker, account, monkeypatch):
+    schema = f"{account.name}_a"
+    account.admin.execute(f"CREATE TABLE {schema}.other (id int)")
+    account.admin.execute(f"GRANT SELECT ON {schema}.other TO {account.name}")
+    response = account.connect()
+    account.finish_job(response)
+    monkeypatch.setattr("app.retrieval.embed_query", lambda question: [0.1] * 384)
+    [(length,)] = account.admin.execute(
+        "SELECT sum(length(ddl)) FROM public.tenant_schema_embeddings"
+        " WHERE user_id = %s AND schema_name = %s",
+        (account.name, schema),
+    ).fetchall()
+
+    def tables(max_chars, user=account.name):
+        settings = Settings(_env_file=None, database_url=ADMIN_URL, full_schema_max_chars=max_chars)
+        provider = TenantPgVectorRetrievalProvider(
+            settings, connection_id=response.json()["id"], user_id=user
+        )
+        return [block.table_name for block in provider.retrieve("?", schema, top_k=1)]
+
+    assert tables(length) == ["item", "other"]
+    assert len(tables(length - 1)) == 1
+    assert tables(length, user="someone") == []
 
 
 # --- Refused requests -------------------------------------------------------------------------

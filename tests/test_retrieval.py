@@ -9,6 +9,7 @@ from app.retrieval import (
     _retrieve_full_schema,
     _retrieve_with_fk_expansion,
 )
+from app.trace import InternalTrace, reset_current_trace, set_current_trace
 
 
 class FakeCursor:
@@ -77,6 +78,7 @@ def _stub_connection(monkeypatch, neighbors, ddl_rows):
 
 def test_expansion_disabled_returns_original_vector_results(monkeypatch):
     original = [_block("chinook", "artist")]
+    monkeypatch.setattr("app.retrieval._retrieve_small_schema", lambda db, max_chars: [])
     monkeypatch.setattr("app.retrieval._retrieve_pgvector", lambda question, db, top_k: original)
 
     result = PgVectorRetrievalProvider(Settings(enable_fk_expansion=False)).retrieve(
@@ -84,6 +86,20 @@ def test_expansion_disabled_returns_original_vector_results(monkeypatch):
     )
 
     assert result is original
+
+
+def test_a_small_demo_schema_is_shown_whole_without_a_search(monkeypatch):
+    _stub_connection(monkeypatch, [], [_ddl_row("album"), _ddl_row("artist")])
+    monkeypatch.setattr("app.retrieval.embed_query", lambda _: pytest.fail("embedding called"))
+    trace = InternalTrace(db="chinook", top_k=1)
+    token = set_current_trace(trace)
+    try:
+        blocks = PgVectorRetrievalProvider(Settings(_env_file=None)).retrieve("?", "chinook", 1)
+    finally:
+        reset_current_trace(token)
+
+    assert [block.table_name for block in blocks] == ["album", "artist"]
+    assert trace.top_k is None  # The page shows "Full schema" then.
 
 
 def test_full_schema_retrieval_does_not_embed(monkeypatch):

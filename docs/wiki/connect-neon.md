@@ -27,7 +27,7 @@ Querying your own database also requires your own Gemini API key (BYOK) by defau
 | The same string, while a request runs | Sent over HTTPS in the `X-DB-Url` header and held in server memory for that request |
 | Connection label, hostname, database name, role name, schema names, status | SchemaDrill's database |
 | Table definitions (table and column names, types and foreign keys) and their embeddings | SchemaDrill's database. **Table rows are not stored or embedded** |
-| Your question and the definitions of the tables retrieved for it | Sent to Gemini. If a generated query fails, the retry also sends that SQL and the error message, which can quote values from the query or your data |
+| Your question and your table definitions: all of them for a small database, the closest ones for a big one | Sent to Gemini. If a generated query fails, the retry also sends that SQL and the error message, which can quote values from the query or your data |
 | Query results | Returned to your browser. They are not sent to Gemini or stored |
 
 - The password is **not encrypted and saved for later**, because it is not saved on the server

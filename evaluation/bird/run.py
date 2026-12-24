@@ -55,6 +55,7 @@ _SETTINGS = (
     "embedding_model",
     "retrieval_backend",
     "full_schema_retrieval",
+    "full_schema_max_chars",
     "enable_fk_expansion",
     "top_k",
     "max_retries",

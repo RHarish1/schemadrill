@@ -44,6 +44,14 @@ def _embed_and_search(
     return rows, similarity_scores
 
 
+def _whole_schema(rows: list[dict]) -> list[DDLBlock]:
+    """Turn the rows of a small schema into blocks, and record that no search was needed."""
+    trace = get_current_trace()
+    if rows and trace is not None:
+        trace.top_k = None
+    return [DDLBlock(**row) for row in rows]
+
+
 class PgVectorRetrievalProvider:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
@@ -52,7 +60,8 @@ class PgVectorRetrievalProvider:
         blocks = (
             _retrieve_full_schema(db)
             if self.settings.full_schema_retrieval
-            else _retrieve_pgvector(question, db, top_k)
+            else _retrieve_small_schema(db, self.settings.full_schema_max_chars)
+            or _retrieve_pgvector(question, db, top_k)
         )
         if not self.settings.enable_fk_expansion:
             table_names = [f"{block.schema_name}.{block.table_name}" for block in blocks]
@@ -93,7 +102,9 @@ class TenantPgVectorRetrievalProvider:
         if self.settings.full_schema_retrieval:
             blocks = self._retrieve_full_schema(db)
         else:
-            blocks = self._retrieve_exact_pgvector(question, db, top_k)
+            blocks = self._retrieve_small_schema(db) or self._retrieve_exact_pgvector(
+                question, db, top_k
+            )
 
         if not self.settings.enable_fk_expansion:
             return blocks
@@ -128,6 +139,30 @@ class TenantPgVectorRetrievalProvider:
             )
             for row in rows
         ]
+
+    def _retrieve_small_schema(self, db: str) -> list[DDLBlock]:
+        """Every table, or nothing if the definitions are too long to send whole."""
+        query = """
+            SELECT schema_name, table_name, ddl AS ddl_text
+            FROM public.tenant_schema_embeddings
+            WHERE connection_id = %(connection)s AND user_id = %(user)s AND schema_name = %(schema)s
+              AND (
+                SELECT sum(length(ddl)) FROM public.tenant_schema_embeddings
+                WHERE connection_id = %(connection)s AND user_id = %(user)s
+                  AND schema_name = %(schema)s
+              ) <= %(max_chars)s
+            ORDER BY table_name
+        """
+        params = {
+            "connection": self.connection_id,
+            "user": self.user_id,
+            "schema": db,
+            "max_chars": self.settings.full_schema_max_chars,
+        }
+        with psycopg.connect(self.settings.control_plane_database_url) as connection:
+            with connection.cursor(row_factory=dict_row) as cursor:
+                cursor.execute(query, params)
+                return _whole_schema(cursor.fetchall())
 
     def _retrieve_full_schema(self, db: str) -> list[DDLBlock]:
         query = """
@@ -205,6 +240,24 @@ def _retrieve_pgvector(question: str, db: str, top_k: int) -> list[DDLBlock]:
         similarity_scores,
     )
     return [DDLBlock(**row) for row in rows]
+
+
+def _retrieve_small_schema(db: str, max_chars: int) -> list[DDLBlock]:
+    """Every table, or nothing if the definitions are too long to send whole."""
+    query = """
+        SELECT schema_name, table_name, ddl_text
+        FROM schema_embeddings
+        WHERE schema_name = %(schema)s
+          AND (SELECT sum(length(ddl_text)) FROM schema_embeddings WHERE schema_name = %(schema)s)
+              <= %(max_chars)s
+        ORDER BY table_name
+    """
+    with readonly_connection() as connection:
+        with connection.cursor(row_factory=dict_row) as cursor:
+            cursor.execute(query, {"schema": db, "max_chars": max_chars})
+            blocks = _whole_schema(cursor.fetchall())
+    logger.info("small_schema_results db=%s tables=%d", db, len(blocks))
+    return blocks
 
 
 def _retrieve_full_schema(db: str) -> list[DDLBlock]:
