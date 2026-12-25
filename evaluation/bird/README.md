@@ -29,6 +29,8 @@ report appears on the run's page, and the answers are saved as an artifact for 9
   with the same commit, at 6 requests a minute, for up to a week after it began.
 - The timer only looks at the newest run. Starting another run gives up on an unfinished one.
 - It never runs on a push.
+- **thinking** sets how much Gemini thinks before it writes the SQL. The site uses the default, which is minimal. Each
+  request then gets 120 seconds instead of 30. The report shows the level as `thinking_level`.
 
 ### With Claude Haiku instead of Gemini
 
@@ -49,6 +51,8 @@ evaluation/bird/load.sh
 export DATABASE_URL=postgresql://schemadrill_readonly:schemadrill@localhost:5432/bird_benchmark
 python -m evaluation.bird.run --check          # BIRD's own answers must score 100%. No Gemini.
 python -m evaluation.bird.run --questions 20   # Needs GEMINI_API_KEY
+THINKING_LEVEL=medium PROVIDER_TIMEOUT_SECONDS=120 \
+  python -m evaluation.bird.run --questions 20 --output thinking.jsonl
 python -m evaluation.bird.run --questions 20 --model claude --output claude.jsonl   # ANTHROPIC_API_KEY
 ```
 

@@ -57,6 +57,7 @@ COMPLETE, UNFINISHED, REFUSED = 0, 3, 4
 # Everything that can change the score. A run only continues if all of it is the same.
 _SETTINGS = (
     "model_name",
+    "thinking_level",
     "embedding_model",
     "retrieval_backend",
     "full_schema_retrieval",
@@ -403,7 +404,11 @@ def main() -> int:
     settings = as_on_the_site(get_settings())
     haiku = claude.ClaudeHaiku(claude_key) if args.model == "claude" else None
     if haiku:
-        used = {"model_name": claude.MODEL, "provider_timeout_seconds": claude.TIMEOUT_SECONDS}
+        used = {
+            "model_name": claude.MODEL,
+            "thinking_level": "",  # Only Gemini is told how much to think.
+            "provider_timeout_seconds": claude.TIMEOUT_SECONDS,
+        }
         settings = settings.model_copy(update=used)
     model = PacedModel(haiku or ask_gemini, per_minute, time.monotonic() + args.max_minutes * 60)
     chosen = pick(questions, args.questions)

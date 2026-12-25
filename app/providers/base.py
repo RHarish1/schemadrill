@@ -35,6 +35,7 @@ class LLMProvider(Protocol):
         api_key: SecretStr,
         model_name: str,
         timeout_ms: int,
+        thinking_level: str = "",
     ) -> SqlResponse: ...
 
 
@@ -58,6 +59,7 @@ class UnavailableLLMProvider:
         api_key: SecretStr,
         model_name: str,
         timeout_ms: int,
+        thinking_level: str = "",
     ) -> SqlResponse:
-        del messages, api_key, model_name, timeout_ms
+        del messages, api_key, model_name, timeout_ms, thinking_level
         raise ProviderUnavailableError(f"LLM provider '{self.name}' is not available yet.")

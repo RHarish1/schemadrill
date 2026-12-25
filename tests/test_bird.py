@@ -406,6 +406,7 @@ def test_a_line_cut_short_by_a_crash_is_asked_again(tmp_path, gold, pipeline):
         {"questions": 9},
         {"data_sha256": "another"},
         {"settings": {"top_k": 10}},
+        {"settings": header(3)["settings"] | {"thinking_level": "medium"}},
     ],
 )
 def test_two_versions_are_never_mixed(tmp_path, change):

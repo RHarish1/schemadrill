@@ -1,5 +1,7 @@
 name: BIRD
-run-name: BIRD with ${{ inputs.model || 'gemini' }}
+run-name: >-
+  BIRD with ${{ inputs.model || 'gemini' }}${{ inputs.model == 'gemini' && inputs.thinking != 'default'
+  && format(', {0} thinking', inputs.thinking) || '' }}
 
 # Started by hand. The daily timer only continues a Gemini run that didn't finish: GitHub stops a job
 # after 6 hours, and Gemini has daily limits, which reset at midnight Pacific time.
@@ -15,6 +17,11 @@ on:
         type: choice
         options: [gemini, claude]
         default: gemini
+      thinking:
+        description: How much gemini thinks first. The site uses the default, which is minimal. claude ignores this.
+        type: choice
+        options: [default, minimal, low, medium, high]
+        default: default
       per_minute:
         description: Requests per minute. Leave it empty for 6 with gemini, 60 with claude.
         type: number
@@ -39,6 +46,7 @@ jobs:
       ref: ${{ steps.find.outputs.ref }}
       run_id: ${{ steps.find.outputs.run_id }}
       questions: ${{ steps.find.outputs.questions }}
+      thinking: ${{ steps.find.outputs.thinking }}
     steps:
       - id: find
         env:
@@ -46,9 +54,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
           EVENT: ${{ github.event_name }}
           QUESTIONS: ${{ inputs.questions }}
+          THINKING: ${{ inputs.thinking }}
         run: |
           if [ "$EVENT" = workflow_dispatch ]; then
-            printf 'go=true\nref=%s\nquestions=%s\n' "$GITHUB_SHA" "$QUESTIONS" >> "$GITHUB_OUTPUT"
+            printf 'go=true\nref=%s\nquestions=%s\nthinking=%s\n' \
+              "$GITHUB_SHA" "$QUESTIONS" "${THINKING#default}" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           shopt -s inherit_errexit  # Stop if either lookup fails.
@@ -68,14 +78,15 @@ jobs:
           header=$(head -n 1 saved/results.jsonl)
           ref=$(jq -r .commit <<< "$header")
           questions=$(jq -r .questions <<< "$header")
+          thinking=$(jq -r '.settings.thinking_level // ""' <<< "$header")
           started=$(date -d "$(jq -r .started <<< "$header")" +%s)
           if [ $(( $(date +%s) - started )) -gt $(( 7 * 24 * 3600 )) ]; then
             echo "Run $run_id is over a week old, so it's left alone"
             exit 0
           fi
-          [[ $ref =~ ^[0-9a-f]{40}$ && $questions =~ ^[0-9]+$ ]]
-          printf 'go=true\nref=%s\nrun_id=%s\nquestions=%s\n' "$ref" "$run_id" "$questions" \
-            >> "$GITHUB_OUTPUT"
+          [[ $ref =~ ^[0-9a-f]{40}$ && $questions =~ ^[0-9]+$ && $thinking =~ ^[a-z]*$ ]]
+          printf 'go=true\nref=%s\nrun_id=%s\nquestions=%s\nthinking=%s\n' \
+            "$ref" "$run_id" "$questions" "$thinking" >> "$GITHUB_OUTPUT"
 
   bird:
     name: Measure accuracy
@@ -123,6 +134,7 @@ jobs:
           MODEL: ${{ inputs.model }}
           QUESTIONS: ${{ needs.find.outputs.questions }}
           PER_MINUTE: ${{ inputs.per_minute }}
+          THINKING_LEVEL: ${{ needs.find.outputs.thinking }}
         run: |
           # The timer can continue a commit from before --model existed, so only claude passes it.
           # Claude's answers get their own name, so the timer never mistakes them for Gemini's.
@@ -130,6 +142,8 @@ jobs:
           name=bird
           if [ "$MODEL" = claude ]; then options+=(--model claude); name=bird-claude; fi
           if [ "${PER_MINUTE:-0}" != 0 ]; then options+=(--per-minute "$PER_MINUTE"); fi
+          # Thinking may take longer than the 30 seconds the site allows.
+          if [ -n "$THINKING_LEVEL" ]; then export PROVIDER_TIMEOUT_SECONDS=120; fi
           code=0
           python -m evaluation.bird.run --questions "$QUESTIONS" "${options[@]}" \
             --max-minutes 315 --report report.md || code=$?

@@ -44,6 +44,7 @@ origin).
 | --- | --- | --- |
 | `GEMINI_API_KEY` | empty | Server key for the free tier |
 | `MODEL_NAME` | `gemini-3.1-flash-lite` | Default model |
+| `THINKING_LEVEL` | empty | How much `MODEL_NAME` thinks before it answers: `minimal`, `low`, `medium` or `high`. Empty is Google's default, `minimal` for this model. More thinking is slower and costs more. Models that users pick keep their own default |
 | `FREE_TIER_MODEL` | empty | Free-tier model; empty uses `MODEL_NAME` |
 | `FREE_TIER_HOURLY_LIMIT` | 5 | Per user |
 | `FREE_TIER_DAILY_LIMIT` | 15 | Per user |

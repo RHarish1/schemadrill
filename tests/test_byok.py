@@ -167,6 +167,34 @@ def test_per_request_client_never_shared_across_concurrent_keys(monkeypatch):
     assert set(seen_keys) == {"key-alpha-1111", "key-beta-2222"}
 
 
+@pytest.mark.parametrize(
+    ("level", "model", "sent"),
+    [
+        ("medium", "gemini-3.1-flash-lite", "MEDIUM"),
+        ("", "gemini-3.1-flash-lite", None),  # Google's default, as on the site.
+        ("medium", "gemini-2.5-pro", None),  # A model the user picked may not have this level.
+    ],
+)
+def test_the_thinking_level_is_only_sent_to_the_default_model(monkeypatch, level, model, sent):
+    requests = []
+
+    class FakeInstructorClient:
+        def create(self, **kwargs):
+            requests.append(kwargs)
+            return SqlResponse(sql="SELECT 1")
+
+    settings = Settings(_env_file=None, gemini_api_key="k", thinking_level=level)
+    monkeypatch.setattr("app.llm_client.get_settings", lambda: settings)
+    monkeypatch.setattr(
+        "app.providers.gemini.instructor.from_provider", lambda *args, **kw: FakeInstructorClient()
+    )
+
+    generate([{"role": "user", "content": "q"}], routing=ModelRoutingState(model_name=model))
+
+    config = requests[0].get("thinking_config")
+    assert (config and config.thinking_level.value) == sent
+
+
 def test_free_tier_fails_closed_when_redis_down_and_byok_follows_fail_open(monkeypatch):
     settings = Settings(
         _env_file=None,
@@ -338,7 +366,7 @@ def test_fallback_triggers_only_on_provider_exhaustion_is_sticky_and_respects_ca
         name = "gemini"
         display_name = "Google Gemini"
 
-        def generate(self, messages, *, api_key, model_name, timeout_ms):
+        def generate(self, messages, *, api_key, model_name, timeout_ms, thinking_level):
             calls.append(model_name)
             if model_name == "primary-model":
                 raise _wrapped_genai_error(429, "RESOURCE_EXHAUSTED", "Busy")
@@ -369,7 +397,7 @@ def test_fallback_triggers_only_on_provider_exhaustion_is_sticky_and_respects_ca
         name = "gemini"
         display_name = "Google Gemini"
 
-        def generate(self, messages, *, api_key, model_name, timeout_ms):
+        def generate(self, messages, *, api_key, model_name, timeout_ms, thinking_level):
             calls.append(f"invalid:{model_name}")
             raise _wrapped_genai_error(403, "PERMISSION_DENIED", "Forbidden")
 

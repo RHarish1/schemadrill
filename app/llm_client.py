@@ -61,6 +61,9 @@ def _invoke_with_retry(
             api_key=api_key,
             model_name=routing.model_name,
             timeout_ms=timeout_ms,
+            thinking_level=(
+                settings.thinking_level if routing.model_name == settings.model_name else ""
+            ),
         )
 
     def record_retry(attempt: int, info) -> None:

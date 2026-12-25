@@ -1,6 +1,7 @@
 import logging
 from contextvars import ContextVar
 from functools import lru_cache
+from typing import Literal
 from urllib.parse import urlparse
 
 from pydantic import SecretStr
@@ -54,6 +55,8 @@ class Settings(BaseSettings):
     )
     gemini_api_key: SecretStr = SecretStr("")
     model_name: str = "gemini-3.1-flash-lite"
+    # For model_name only, because other models may not have the same levels. Empty is its default.
+    thinking_level: Literal["", "minimal", "low", "medium", "high"] = ""
     free_tier_model: str = ""
     free_tier_hourly_limit: int = 5
     free_tier_daily_limit: int = 15

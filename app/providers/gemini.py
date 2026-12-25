@@ -67,13 +67,19 @@ class GeminiProvider:
         api_key: SecretStr,
         model_name: str,
         timeout_ms: int,
+        thinking_level: str = "",
     ) -> SqlResponse:
         client = self._build_instructor_client(
             api_key,
             model_name=model_name,
             timeout_ms=timeout_ms,
         )
+        options = {}
+        if thinking_level:
+            level = types.ThinkingLevel(thinking_level.upper())
+            options["thinking_config"] = types.ThinkingConfig(thinking_level=level)
         return client.create(
             messages=messages,
             response_model=SqlResponse,
+            **options,
         )
